@@ -412,6 +412,21 @@ REQUIREMENTS.md의 데이터 모델(§4)에는 `Teacher.sortOrder` 하나만 있
   Hard Rule 사유 문구(`rules.ts`)는 교체 화면에서 모든 교사에게 보이므로 여기에도 사유를 넣지 않는다.
 - PIN 초기화는 `generatePin()`(crypto)으로 교사마다 다르게 만들고, 응답에서 한 번만 보여 준다.
 
+### 요청 보호
+- async 라우트는 `handle()`, async 미들웨어는 `asyncMiddleware()`로 감싼다. Express 4는 async 예외를 잡지 못해, 감싸지 않으면
+  서버 프로세스가 종료된다. 그 밖의 오류(깨진 JSON 등)는 `app.ts` 마지막의 `errorHandler`가 처리한다.
+- 주소에 `:id`, `:recordId`, `:historyId`를 쓰는 라우터는 `validateIdParams(router)`를 `use(requireAuth…)` 뒤에 부른다.
+- PIN 로그인은 계정 잠금 외에 IP별 실패 한도가 있다(`auth/loginLimiter.ts`, 메모리 저장). 성공은 세지 않는다.
+  테스트는 모두 같은 IP라 `vitest.config.ts`에서 한도를 크게 둔다.
+- 로그인한 상태의 PIN 재확인(PIN 변경·전체 PIN 초기화·복원·마감 해제)은 `verifyPin` 대신 `confirmOwnPin()`(`auth/pinConfirm.ts`)을 쓴다.
+  교사별로 5회 틀리면 5분간 `429`다.
+- PIN이나 Google 연결을 바꾸면 `destroyTeacherSessions()`로 기존 세션을 끝낸다. 연결 해제·비활성화는 모든 세션, PIN 초기화·변경은
+  PIN으로 로그인한 세션만 끝낸다. 세션을 남기면 연결을 해제한 직후 그 세션에서 다른 계정을 다시 연결할 수 있다.
+- 보안 헤더는 `helmet`. HSTS와 `upgrade-insecure-requests`는 `COOKIE_SECURE=true`일 때만 켠다 (http로 쓰는 서버 대비).
+  외부 스크립트·글꼴·이미지를 추가하면 CSP에 막히므로 `app.ts`에서 허용해야 한다.
+- 의존성 버전(2026-12-22): helmet은 **8.1.0으로 고정**했다(9.0.0은 나온 지 2주가 안 되어 보류). zod는 취약점(GHSA-mrhx-c7xc-m3w5, 4.6.6에서 수정)
+  때문에 **4.x**를 쓴다(오류 메시지는 `{ error: … }` 형식). vite 5·vitest 2에는 개발 전용 취약점이 남아 있다(메이저 업그레이드 필요, 운영 서버와 무관).
+
 ### 테스트 전략 (서버)
 - `vitest.config.ts`는 `fileParallelism: false`로 설정되어 있다.
   - 모든 테스트 파일이 **디스크의 SQLite 파일 하나**(`server/prisma/test.db`)를 공유한다.
