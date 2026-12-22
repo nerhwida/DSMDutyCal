@@ -281,7 +281,7 @@ describe('Scheduler Engine (6.5)', () => {
     // 10/5: 4번 D 출장 → 건너뛰고 1번 A가 넘김 → 2번 B가 넘김 → C
     expect(at('2026-10-05')).toMatchObject({
       teacherId: c.id,
-      skipped: [{ teacherId: d.id, position: 4, reason: '감독 불가일(출장)' }],
+      skipped: [{ teacherId: d.id, position: 4, reason: '감독 불가일' }],
     });
     // 10/6: 밀린 차례 D
     expect(at('2026-10-06')).toMatchObject({ teacherId: d.id, position: 4, owed: true });
@@ -433,7 +433,7 @@ describe('Scheduler Engine (6.5)', () => {
     expect(result.assignments.some((a) => a.date === '2026-10-13')).toBe(false);
     const warning = result.warnings.find((w) => w.date === '2026-10-13' && w.grade === 1);
     expect(warning).toBeDefined();
-    expect(warning!.reasons).toEqual([`${t1.name}: 감독 불가일(출장)`, `${t2.name}: 방과후 수업`]);
+    expect(warning!.reasons).toEqual([`${t1.name}: 감독 불가일`, `${t2.name}: 방과후 수업`]);
   });
 
   it('부분 재편성 시 지정 범위 외 셀은 변경되지 않는다', () => {

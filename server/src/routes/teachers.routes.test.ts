@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../app.js';
+import { hashPin } from '../auth/pin.js';
 import { findTeacherId, loginBody } from '../test/helpers.js';
 import { prisma } from '../lib/prisma.js';
 
@@ -187,8 +188,41 @@ describe('순환 순서 변경', () => {
   });
 });
 
+describe('감독 불가일 사유 노출 범위', () => {
+  it('사유는 관리자·본인에게만, 학년부장에게는 날짜만 보이고 다른 교사에게는 보이지 않는다', async () => {
+    const date = '2047-03-04';
+    const t = await prisma.teacher.create({
+      data: {
+        name: `불가일_${Date.now()}`,
+        pinHash: await hashPin('1234'),
+        unavailableDates: { create: { date, reason: '병원 진료' } },
+      },
+    });
+    const listAs = async (agent: request.Agent) => {
+      const res = await agent.get('/api/teachers');
+      const row = res.body.find((x: { id: number }) => x.id === t.id);
+      expect(row).not.toHaveProperty('failedLoginCount');
+      expect(row).not.toHaveProperty('lockedUntil');
+      return { text: JSON.stringify(res.body), dates: row.unavailableDates };
+    };
+    const withReason = [expect.objectContaining({ date, reason: '병원 진료' })];
+
+    const admin = await loginAgent(await findTeacherId(process.env.ADMIN_NAME!), process.env.ADMIN_INITIAL_PIN!);
+    expect((await listAs(admin)).dates).toEqual(withReason);
+    expect((await listAs(await loginAgent(t.id, '1234'))).dates).toEqual(withReason);
+
+    const head = await listAs(await loginAgent(await findTeacherId('2학년부장'), '2222'));
+    expect(head.dates).toEqual([expect.objectContaining({ date })]);
+    expect(head.text).not.toContain('병원 진료');
+
+    const other = await listAs(await loginAgent(await findTeacherId('평교사'), '4444'));
+    expect(other.dates).toEqual([]);
+    expect(other.text).not.toContain('병원 진료');
+  });
+});
+
 describe('POST /api/teachers/reset-pin-all', () => {
-  it('관리자 PIN을 확인한 뒤 관리자를 뺀 교사 전원의 PIN을 0000으로 바꾸고 변경을 강제한다', async () => {
+  it('관리자 PIN을 확인한 뒤 관리자를 뺀 교사 전원의 PIN을 서로 다른 임의 값으로 바꾸고 변경을 강제한다', async () => {
     const adminId = await findTeacherId(process.env.ADMIN_NAME!);
     const admin = await loginAgent(adminId, process.env.ADMIN_INITIAL_PIN!);
     const teacher = await loginAgent(await findTeacherId('평교사'), '4444');
@@ -198,18 +232,26 @@ describe('POST /api/teachers/reset-pin-all', () => {
     // 공용 픽스처의 PIN까지 바뀔 수 있으므로 모든 요청을 되돌리는 구간 안에서 한다
     const snapshot = await prisma.teacher.findMany({ select: { id: true, pinHash: true, mustChangePin: true } });
     try {
-      // 권한·검증: 일반 교사 403, 관리자 PIN 틀림 401, PIN 형식 오류 400 (이때는 아무것도 바뀌지 않는다)
+      // 권한·검증: 일반 교사 403, 관리자 PIN 틀림 401, 관리자 PIN 누락 400 (이때는 아무것도 바뀌지 않는다)
       expect((await teacher.post('/api/teachers/reset-pin-all').send({ adminPin: '4444' })).status).toBe(403);
       expect((await admin.post('/api/teachers/reset-pin-all').send({ adminPin: wrongPin })).status).toBe(401);
-      expect((await admin.post('/api/teachers/reset-pin-all').send({ newPin: '12', adminPin })).status).toBe(400);
+      expect((await admin.post('/api/teachers/reset-pin-all').send({})).status).toBe(400);
       expect((await request(app).post('/api/auth/login').send({ name: '평교사', pin: '4444' })).status).toBe(200);
 
       const res = await admin.post('/api/teachers/reset-pin-all').send({ adminPin });
       expect(res.status).toBe(200);
       expect(res.body.count).toBe(await prisma.teacher.count({ where: { isAdmin: false } }));
 
-      // 일반 교사는 0000으로 로그인되고 변경이 강제된다. 관리자 PIN은 그대로.
-      const login = await request(app).post('/api/auth/login').send({ name: '평교사', pin: '0000' });
+      expect(res.headers['cache-control']).toBe('no-store');
+      const pins = res.body.pins as { name: string; pin: string }[];
+      expect(pins).toHaveLength(res.body.count);
+      expect(pins.every((p) => /^\d{6}$/.test(p.pin))).toBe(true);
+      expect(new Set(pins.map((p) => p.pin)).size).toBeGreaterThan(1);
+
+      // 예전 기본값 0000으로는 못 들어가고, 안내받은 PIN으로 로그인되며 변경이 강제된다. 관리자 PIN은 그대로.
+      expect((await request(app).post('/api/auth/login').send({ name: '평교사', pin: '0000' })).status).toBe(401);
+      const pin = pins.find((p) => p.name === '평교사')!.pin;
+      const login = await request(app).post('/api/auth/login').send({ name: '평교사', pin });
       expect(login.status).toBe(200);
       expect(login.body.mustChangePin).toBe(true);
       expect((await request(app).post('/api/auth/login').send({ name: process.env.ADMIN_NAME, pin: adminPin })).body.mustChangePin).toBe(false);

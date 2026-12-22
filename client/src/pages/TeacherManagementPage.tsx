@@ -340,7 +340,7 @@ export function TeacherManagementPage() {
 
       {user.isAdmin && <GoogleAccountsPanel teachers={teachers} />}
 
-      {user.isAdmin && <ResetAllPinsPanel onDone={(msg) => { setNotice(msg); load(); }} onError={setError} />}
+      {user.isAdmin && <ResetAllPinsPanel onDone={load} onError={setError} />}
 
       {user.isAdmin && (
         <div>
@@ -475,7 +475,8 @@ function UnavailablePanel({
         {teacher.unavailableDates.map((u) => (
           <li key={u.id} className="flex items-center justify-between text-xs">
             <span>
-              {u.date} · {u.reason}
+              {u.date}
+              {u.reason && ` · ${u.reason}`}
             </span>
             {editable && (
               <button className="text-red-500" onClick={() => onRemove(u.id)}>
@@ -644,8 +645,17 @@ function GoogleAccountsPanel({ teachers }: { teachers: Teacher[] }) {
   );
 }
 
-function ResetAllPinsPanel({ onDone, onError }: { onDone: (message: string) => void; onError: (message: string) => void }) {
-  const [newPin, setNewPin] = useState('0000');
+interface ResetPin {
+  id: number;
+  name: string;
+  active: boolean;
+  pin: string;
+}
+
+function ResetAllPinsPanel({ onDone, onError }: { onDone: () => void; onError: (message: string | null) => void }) {
+  // 새 PIN 목록. 서버에는 해시만 남으므로 이 화면을 벗어나면 다시 볼 수 없다.
+  const [pins, setPins] = useState<ResetPin[] | null>(null);
+  const [copied, setCopied] = useState(false);
   const [adminPin, setAdminPin] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -653,16 +663,19 @@ function ResetAllPinsPanel({ onDone, onError }: { onDone: (message: string) => v
     e.preventDefault();
     if (
       !window.confirm(
-        `관리자를 뺀 모든 교사의 PIN을 ${newPin}(으)로 초기화합니다. 각 교사는 다음 로그인 때 PIN을 바꿔야 합니다. 계속할까요?`,
+        `관리자를 뺀 모든 교사의 PIN을 교사마다 다른 임의의 6자리로 초기화합니다. 지금 쓰는 PIN은 모두 못 쓰게 되고, 각 교사는 다음 로그인 때 PIN을 바꿔야 합니다. 계속할까요?`,
       )
     ) {
       return;
     }
     setBusy(true);
+    onError(null);
     try {
-      const res = await api.post<{ ok: true; count: number }>('/api/teachers/reset-pin-all', { newPin, adminPin });
+      const res = await api.post<{ ok: true; count: number; pins: ResetPin[] }>('/api/teachers/reset-pin-all', { adminPin });
       setAdminPin('');
-      onDone(`교사 ${res.count}명의 PIN을 ${newPin}(으)로 초기화했습니다. 각자 첫 로그인 때 새 PIN으로 바꾸게 됩니다.`);
+      setCopied(false);
+      setPins(res.pins);
+      onDone();
     } catch (err) {
       onError(err instanceof Error ? err.message : 'PIN 일괄 초기화에 실패했습니다.');
     } finally {
@@ -670,23 +683,24 @@ function ResetAllPinsPanel({ onDone, onError }: { onDone: (message: string) => v
     }
   }
 
+  async function copyPins(list: ResetPin[]) {
+    try {
+      // 탭으로 구분해 엑셀에 그대로 붙여 넣을 수 있게 한다
+      await navigator.clipboard.writeText(list.map((p) => `${p.name}\t${p.pin}`).join('\n'));
+      setCopied(true);
+    } catch {
+      onError('복사하지 못했습니다. 목록을 직접 선택해 복사해 주세요.');
+    }
+  }
+
   return (
     <div>
       <h3 className="mb-1 text-sm font-semibold text-slate-800">전체 PIN 일괄 초기화</h3>
       <p className="mb-2 text-xs text-slate-500">
-        관리자를 뺀 교사 전원의 PIN을 같은 값으로 바꾸고, 다음 로그인 때 새 PIN으로 바꾸도록 합니다(같은 PIN은 다시 쓸 수 없음).
-        초기화한 동안에는 이름만 알면 누구나 그 교사로 로그인할 수 있으니, 안내 후 바로 바꾸도록 해 주세요.
+        관리자를 뺀 교사 전원의 PIN을 교사마다 다른 임의의 6자리로 바꾸고, 다음 로그인 때 새 PIN으로 바꾸도록 합니다(같은 PIN은 다시 쓸 수 없음).
+        새 PIN은 초기화 직후 한 번만 보이니, 각 교사에게 본인 것만 따로 전달해 주세요.
       </p>
       <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
-        <div>
-          <label className="block text-xs text-slate-500">초기화 PIN</label>
-          <input
-            value={newPin}
-            onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
-            maxLength={6}
-            className="w-24 rounded border border-slate-300 px-2 py-1 text-sm"
-          />
-        </div>
         <div>
           <label className="block text-xs text-slate-500">관리자 본인 PIN 확인</label>
           <input
@@ -700,12 +714,40 @@ function ResetAllPinsPanel({ onDone, onError }: { onDone: (message: string) => v
         </div>
         <button
           type="submit"
-          disabled={busy || !/^\d{4,6}$/.test(newPin) || !adminPin}
+          disabled={busy || !adminPin}
           className="rounded border border-red-400 px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-40"
         >
-          전체 초기화
+          {busy ? '초기화 중…' : '전체 초기화'}
         </button>
       </form>
+      {pins && (
+        <div className="mt-3 max-w-md rounded border border-amber-300 bg-amber-50 p-3">
+          <div className="mb-2 flex items-center gap-2 text-sm">
+            <span className="mr-auto font-medium text-amber-800">새 PIN {pins.length}명 (다시 볼 수 없습니다)</span>
+            <button className="text-xs text-blue-600 underline" onClick={() => copyPins(pins)}>
+              {copied ? '복사됨' : '전체 복사'}
+            </button>
+            <button className="text-xs text-slate-600 underline" onClick={() => setPins(null)}>
+              닫기
+            </button>
+          </div>
+          <div className="max-h-80 overflow-y-auto bg-white">
+            <table className="w-full text-sm">
+              <tbody>
+                {pins.map((p) => (
+                  <tr key={p.id} className="border-t border-slate-100">
+                    <td className="px-3 py-1">
+                      {p.name}
+                      {!p.active && <span className="ml-1 text-xs text-slate-400">(비활성)</span>}
+                    </td>
+                    <td className="px-3 py-1 font-mono">{p.pin}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

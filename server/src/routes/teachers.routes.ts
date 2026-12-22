@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { hashPin, verifyPin } from '../auth/pin.js';
+import { generatePin, hashPin, verifyPin } from '../auth/pin.js';
 import { recordAudit } from '../lib/audit.js';
+import { recordAccess } from '../lib/accessLog.js';
 import {
   dateRangeQuerySchema,
   gradeSchema,
@@ -26,7 +27,7 @@ export const teachersRouter = Router();
 teachersRouter.use(requireAuth);
 
 /** GET /api/teachers — 교사 관리 화면용 전체 목록 (활성/비활성 포함, 로그인만 하면 조회 가능). */
-teachersRouter.get('/', async (req, res) => {
+teachersRouter.get('/', handle(async (req, res) => {
   const teachers = await prisma.teacher.findMany({
     // 관리자가 맨 앞, 나머지는 이름 오름차순.
     orderBy: [{ isAdmin: 'desc' }, { name: 'asc' }, { id: 'asc' }],
@@ -38,15 +39,26 @@ teachersRouter.get('/', async (req, res) => {
       gradeHead: true,
     },
   });
+  const viewer = req.user!;
+  const isGradeHead = viewer.gradeHeadOf.length > 0;
+  // 다른 교사의 개인정보가 포함되는 조회(관리자·학년부장)만 접속기록에 남긴다.
+  if (isGradeHead) await recordAccess(req, { action: 'VIEW_TEACHERS', teacher: viewer, detail: { count: teachers.length } });
   res.json(
-    // pinHash는 절대 클라이언트로 내려보내지 않는다. 이메일(개인정보)은 관리자와 본인에게만 보이고, 나머지는 등록 여부만.
-    teachers.map(({ pinHash: _pinHash, email, emailConsentAt, ...t }) =>
-      req.user!.isAdmin || t.id === req.user!.id
-        ? { ...t, email, emailConsentAt, hasEmail: email !== null }
-        : { ...t, hasEmail: email !== null },
+    // pinHash와 로그인 잠금 정보는 절대 클라이언트로 내려보내지 않는다.
+    // 이메일과 감독 불가일 사유(개인정보)는 관리자와 본인에게만 보인다. 이메일은 나머지에게 등록 여부만,
+    // 감독 불가일은 학년부장에게 날짜만 보내고 일반 교사에게는 보내지 않는다.
+    teachers.map(
+      ({ pinHash: _pinHash, failedLoginCount: _failed, lockedUntil: _locked, email, emailConsentAt, unavailableDates, ...t }) => {
+        const common = { ...t, hasEmail: email !== null };
+        if (viewer.isAdmin || t.id === viewer.id) return { ...common, email, emailConsentAt, unavailableDates };
+        return {
+          ...common,
+          unavailableDates: isGradeHead ? unavailableDates.map(({ reason: _reason, ...u }) => u) : [],
+        };
+      },
     ),
   );
-});
+}));
 
 const createTeacherSchema = z.object({
   name: z.string().min(1, '이름을 입력해주세요.'),
@@ -130,13 +142,12 @@ teachersRouter.delete('/:id', requireAdmin, async (req, res) => {
 const resetPinSchema = z.object({ newPin: pinSchema.optional() });
 
 const resetAllSchema = z.object({
-  newPin: pinSchema.default('0000'),
   adminPin: z.string().min(1, '관리자 PIN을 입력해주세요.'),
 });
 
 /**
- * POST /api/teachers/reset-pin-all — 관리자를 뺀 교사 전원의 PIN을 같은 값(기본 0000)으로 초기화 (ADMIN, 본인 PIN 재확인).
- * 서비스 첫 안내용. 모두 다음 로그인 때 PIN 변경이 강제되고(mustChangePin), 로그인 실패 잠금도 풀린다.
+ * POST /api/teachers/reset-pin-all — 관리자를 뺀 교사 전원의 PIN을 교사마다 다른 임의 6자리로 초기화 (ADMIN, 본인 PIN 재확인).
+ * 새 PIN 목록은 이 응답에서 한 번만 보여 준다 (DB에는 해시만 남는다). 모두 다음 로그인 때 PIN 변경이 강제되고(mustChangePin), 로그인 실패 잠금도 풀린다.
  */
 teachersRouter.post(
   '/reset-pin-all',
@@ -148,13 +159,27 @@ teachersRouter.post(
     if (!(await verifyPin(parsed.data.adminPin, admin.pinHash))) {
       return res.status(401).json({ error: '관리자 PIN이 올바르지 않습니다.' });
     }
-    const pinHash = await hashPin(parsed.data.newPin);
-    const { count } = await prisma.teacher.updateMany({
+    const teachers = await prisma.teacher.findMany({
       where: { isAdmin: false },
-      data: { pinHash, mustChangePin: true, failedLoginCount: 0, lockedUntil: null },
+      orderBy: [{ active: 'desc' }, { name: 'asc' }, { id: 'asc' }],
+      select: { id: true, name: true, active: true },
     });
-    await recordAudit(req.user!.id, 'RESET_PIN', { all: true, count });
-    res.json({ ok: true, count });
+    const pins: { id: number; name: string; active: boolean; pin: string }[] = [];
+    const updates = [];
+    for (const t of teachers) {
+      const pin = generatePin();
+      pins.push({ ...t, pin });
+      updates.push(
+        prisma.teacher.update({
+          where: { id: t.id },
+          data: { pinHash: await hashPin(pin), mustChangePin: true, failedLoginCount: 0, lockedUntil: null },
+        }),
+      );
+    }
+    // 중간에 실패해 일부만 바뀌면 누구의 PIN이 바뀌었는지 알 수 없으므로 한꺼번에 반영한다.
+    await prisma.$transaction(updates);
+    await recordAudit(req.user!.id, 'RESET_PIN', { all: true, count: pins.length });
+    res.set('Cache-Control', 'no-store').json({ ok: true, count: pins.length, pins });
   }),
 );
 
@@ -170,14 +195,14 @@ teachersRouter.post('/:id/reset-pin', requireAdmin, async (req, res) => {
     return res.status(404).json({ error: '해당 교사를 찾을 수 없습니다.' });
   }
 
-  const newPin = parsed.data.newPin ?? String(Math.floor(1000 + Math.random() * 9000));
+  const newPin = parsed.data.newPin ?? generatePin();
   const pinHash = await hashPin(newPin);
   await prisma.teacher.update({
     where: { id },
     data: { pinHash, mustChangePin: true, failedLoginCount: 0, lockedUntil: null },
   });
   await recordAudit(req.user!.id, 'RESET_PIN', { teacherId: id });
-  res.json({ ok: true, newPin });
+  res.set('Cache-Control', 'no-store').json({ ok: true, newPin });
 });
 
 const teacherGradeSchema = z.object({

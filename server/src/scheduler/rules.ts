@@ -43,12 +43,12 @@ export const weekdayExclusion: HardRule = {
   },
 };
 
-/** 감독 불가일. */
+/** 감독 불가일. 사유(병원 등 개인 사정)는 교체 화면에서 다른 교사에게도 보이므로 넣지 않는다. */
 export const unavailableDate: HardRule = {
   id: 'UnavailableDate',
   check: (teacher, ctx) => {
-    const u = teacher.unavailableDates.find((d) => d.date === ctx.date);
-    return u ? { ok: false, reason: `감독 불가일(${u.reason})` } : OK;
+    const unavailable = teacher.unavailableDates.some((d) => d.date === ctx.date);
+    return unavailable ? { ok: false, reason: '감독 불가일' } : OK;
   },
 };
 
