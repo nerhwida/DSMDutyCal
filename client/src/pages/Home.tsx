@@ -12,6 +12,7 @@ import { InitialCountsPage } from './InitialCountsPage';
 import { ApiClientsPage } from './ApiClientsPage';
 import { SettingsPage } from './SettingsPage';
 import { MakeupPage } from './MakeupPage';
+import { AccessLogPage } from './AccessLogPage';
 
 type Tab =
   | 'calendar'
@@ -23,6 +24,7 @@ type Tab =
   | 'special-days'
   | 'initial-counts'
   | 'api-clients'
+  | 'access-logs'
   | 'settings';
 
 const EMAIL_LATER_KEY = 'dutycal.emailRegisterLater';
@@ -55,6 +57,7 @@ export function HomePage() {
     { key: 'special-days', label: '일정 관리', visible: canManageTeachers },
     { key: 'initial-counts', label: '초기 누계', visible: user.isAdmin },
     { key: 'api-clients', label: 'API 연동', visible: user.isAdmin },
+    { key: 'access-logs', label: '접속기록', visible: user.isAdmin },
     { key: 'settings', label: '설정', visible: user.isAdmin },
   ];
 
@@ -114,6 +117,7 @@ export function HomePage() {
         {tab === 'special-days' && canManageTeachers && <SpecialDaysPage />}
         {tab === 'initial-counts' && user.isAdmin && <InitialCountsPage />}
         {tab === 'api-clients' && user.isAdmin && <ApiClientsPage />}
+        {tab === 'access-logs' && user.isAdmin && <AccessLogPage />}
         {tab === 'settings' && user.isAdmin && <SettingsPage />}
       </main>
     </div>

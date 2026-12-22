@@ -3,6 +3,7 @@ import { createApp } from './app.js';
 import { ensureBootstrapAdmin } from './auth/authService.js';
 import { applyPendingRestore } from './lib/dbFile.js';
 import { prisma } from './lib/prisma.js';
+import { startAccessLogCleanup } from './lib/accessLog.js';
 import { startMonthlyBackupScheduler } from './services/backupService.js';
 
 const PORT = Number(process.env.PORT ?? '4000');
@@ -25,6 +26,8 @@ async function main() {
 
   // F11: 월초 자동 백업 (시작 시 1회 + 매시간 확인, 이번 달 몫이 없으면 전월 기준으로 생성)
   startMonthlyBackupScheduler();
+  // 보관 기간이 지난 접속기록 정리 (시작 시 1회 + 매일)
+  startAccessLogCleanup();
 
   const app = createApp();
   const server = app.listen(PORT, () => {

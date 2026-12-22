@@ -42,7 +42,27 @@ export interface TeacherUnavailableDate {
   id: number;
   teacherId: number;
   date: string;
-  reason: string;
+  /** 관리자·본인에게만 내려온다 */
+  reason?: string;
+}
+
+export type AccessAction = 'LOGIN' | 'LOGIN_FAILED' | 'LOGOUT' | 'VIEW_TEACHERS' | 'DOWNLOAD_BACKUP';
+
+export interface AccessLogRow {
+  id: number;
+  createdAt: string;
+  action: AccessAction;
+  teacherId: number | null;
+  teacherName: string;
+  ip: string;
+  detail: { method?: string; reason?: string; count?: number; fileName?: string };
+}
+
+export interface AccessLogResponse {
+  total: number;
+  pageSize: number;
+  keepDays: number;
+  rows: AccessLogRow[];
 }
 
 export interface GradeHeadRef {
@@ -59,6 +79,7 @@ export interface Teacher {
   sortOrder: number;
   teacherGrades: TeacherGrade[];
   weekdayExclusions: TeacherWeekdayExclusion[];
+  /** 관리자·본인은 전체, 학년부장은 날짜만, 그 외에는 빈 목록 */
   unavailableDates: TeacherUnavailableDate[];
   /** 통계 제외 월 (휴직·파견 등) */
   statsExclusions: { id: number; year: number; month: number }[];

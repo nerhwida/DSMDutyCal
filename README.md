@@ -116,6 +116,7 @@ Copy-Item .env.example server\.env
 | `COOKIE_SECURE` | HTTPS로 서비스하면 `true` | `false` |
 | `TRUST_PROXY` | 리버스 프록시(nginx 등) 뒤라면 `1` | (없음) |
 | `AUTO_BACKUP_KEEP` | 월초 자동 백업 보관 개수 | `24` |
+| `ACCESS_LOG_KEEP_DAYS` | 접속기록 보관 일수 (365보다 짧게는 줄일 수 없음) | `730` |
 
 `SESSION_SECRET`용 임의 문자열은 다음 명령으로 만들 수 있습니다.
 
@@ -276,6 +277,8 @@ DSMDutyCal/
 - [ ] `ADMIN_INITIAL_PIN`을 `0000`이 아닌 값으로 바꿨고, 최초 로그인 후 관리자 PIN을 다시 변경했다.
 - [ ] `.env`와 DB 파일(`*.db`)이 저장소에 올라가지 않는다(`.gitignore`에 포함됨).
 - [ ] HTTPS로 서비스한다면 `.env`에 `COOKIE_SECURE=true`를 설정했다 (리버스 프록시 뒤라면 `TRUST_PROXY=1`도).
+- [ ] 리버스 프록시가 `X-Forwarded-For`를 넘긴다 (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
+      설정하지 않으면 **접속기록** 탭의 IP가 모두 프록시 주소로 남는다.
 - [ ] 샘플 시드(`npm run prisma:seed`)를 운영 DB에 실행하지 않았다.
 - [ ] 정기적으로 **설정 → 백업 파일 내려받기**로 백업을 받아 서버 밖에 보관한다.
 

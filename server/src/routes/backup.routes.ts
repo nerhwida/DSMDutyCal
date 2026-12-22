@@ -2,6 +2,7 @@ import { rmSync } from 'node:fs';
 import express, { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { handle } from '../lib/http.js';
+import { recordAccess } from '../lib/accessLog.js';
 import { verifyPin } from '../auth/pin.js';
 import { requireAdmin, requireAuth } from '../permissions/middleware.js';
 import {
@@ -24,6 +25,7 @@ backupRouter.get(
   '/',
   handle(async (req, res) => {
     const { filePath, fileName } = await createBackupFile(req.user!.id);
+    await recordAccess(req, { action: 'DOWNLOAD_BACKUP', teacher: req.user!, detail: { fileName } });
     res.download(filePath, fileName, () => rmSync(filePath, { force: true }));
   }),
 );
@@ -37,7 +39,10 @@ backupRouter.get('/monthly', (_req, res) => {
 backupRouter.get(
   '/monthly/:fileName',
   handle(async (req, res) => {
-    res.download(monthlyBackupPath(req.params.fileName), req.params.fileName);
+    const { fileName } = req.params;
+    const filePath = monthlyBackupPath(fileName);
+    await recordAccess(req, { action: 'DOWNLOAD_BACKUP', teacher: req.user!, detail: { fileName } });
+    res.download(filePath, fileName);
   }),
 );
 

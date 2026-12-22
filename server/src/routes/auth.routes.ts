@@ -6,6 +6,7 @@ import { hashPin, isValidPinFormat, verifyPin } from '../auth/pin.js';
 import { emailConsentRequired, requireAuth } from '../permissions/middleware.js';
 import { handle } from '../lib/http.js';
 import { recordAudit } from '../lib/audit.js';
+import { recordAccess, recordLoginFailure } from '../lib/accessLog.js';
 import {
   FLOW_TTL_MS,
   authorizationUrl,
@@ -32,6 +33,7 @@ authRouter.post('/login', async (req, res) => {
 
   const result = await login(parsed.data.name, parsed.data.pin);
   if (!result.ok) {
+    await recordLoginFailure(req, { method: 'PIN', name: parsed.data.name, reason: result.reason });
     if (result.reason === 'LOCKED') {
       return res.status(423).json({
         error: '로그인 실패 횟수를 초과하여 계정이 잠겼습니다. 잠시 후 다시 시도해주세요.',
@@ -50,7 +52,11 @@ authRouter.post('/login', async (req, res) => {
     }
     req.session.teacherId = result.teacherId;
     req.session.loginMethod = 'PIN';
-    res.json({ ok: true, mustChangePin: result.mustChangePin });
+    void recordAccess(req, {
+      action: 'LOGIN',
+      teacher: { id: result.teacherId, name: parsed.data.name },
+      detail: { method: 'PIN' },
+    }).then(() => res.json({ ok: true, mustChangePin: result.mustChangePin }));
   });
 });
 
@@ -119,8 +125,10 @@ authRouter.get(
       return redirectWithError(res, mode, 'FAILED');
     }
     const identity = identityFromIdToken(idToken, { clientId: config.clientId, nonce: flow.nonce });
-    if (identity === 'INVALID_TOKEN') return redirectWithError(res, mode, 'FAILED');
-    if (identity === 'NOT_SCHOOL_ACCOUNT') return redirectWithError(res, mode, 'NOT_SCHOOL_ACCOUNT');
+    if (identity === 'INVALID_TOKEN' || identity === 'NOT_SCHOOL_ACCOUNT') {
+      if (mode === 'LOGIN') await recordLoginFailure(req, { method: 'GOOGLE', reason: identity });
+      return redirectWithError(res, mode, identity === 'INVALID_TOKEN' ? 'FAILED' : identity);
+    }
     const owner = await prisma.teacher.findUnique({ where: { email: identity.email } });
 
     if (flow.mode === 'LINK') {
@@ -133,23 +141,33 @@ authRouter.get(
       return res.redirect('/');
     }
 
-    if (!owner) return redirectWithError(res, mode, 'NOT_REGISTERED');
-    if (!owner.active) return redirectWithError(res, mode, 'INACTIVE');
+    if (!owner || !owner.active) {
+      const reason = owner ? 'INACTIVE' : 'NOT_REGISTERED';
+      await recordLoginFailure(req, { method: 'GOOGLE', teacher: owner ?? undefined, reason });
+      return redirectWithError(res, mode, reason);
+    }
     await prisma.teacher.update({ where: { id: owner.id }, data: { failedLoginCount: 0, lockedUntil: null } });
     await new Promise<void>((resolve, reject) => req.session.regenerate((err) => (err ? reject(err) : resolve())));
     req.session.teacherId = owner.id;
     req.session.loginMethod = 'GOOGLE';
+    await recordAccess(req, { action: 'LOGIN', teacher: owner, detail: { method: 'GOOGLE' } });
     res.redirect('/');
   }),
 );
 
 /** POST /api/auth/logout */
-authRouter.post('/logout', (req, res) => {
-  req.session.destroy(() => {
-    res.clearCookie('dutycal.sid');
-    res.json({ ok: true });
-  });
-});
+authRouter.post(
+  '/logout',
+  handle(async (req, res) => {
+    const { teacherId } = req.session;
+    const teacher = teacherId ? await prisma.teacher.findUnique({ where: { id: teacherId } }) : null;
+    if (teacher) await recordAccess(req, { action: 'LOGOUT', teacher });
+    req.session.destroy(() => {
+      res.clearCookie('dutycal.sid');
+      res.json({ ok: true });
+    });
+  }),
+);
 
 /** GET /api/auth/me — 세션·역할·담당 학년. */
 authRouter.get('/me', requireAuth, (req, res) => {

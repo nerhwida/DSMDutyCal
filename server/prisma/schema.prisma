@@ -240,6 +240,20 @@ model AuditLog {
   actor Teacher @relation(fields: [actorId], references: [id])
 }
 
+/// 접속기록: 로그인·로그아웃·로그인 실패, 다른 교사의 개인정보 조회, 백업 내려받기.
+/// 교사를 삭제해도 기록이 남도록 FK 없이 id와 당시 이름을 저장한다. 보관 기간은 ACCESS_LOG_KEEP_DAYS.
+model AccessLog {
+  id          Int      @id @default(autoincrement())
+  createdAt   DateTime @default(now())
+  action      String
+  teacherId   Int?
+  teacherName String
+  ip          String
+  detail      String // JSON
+
+  @@index([createdAt])
+}
+
 /// API 연동 계정 (외부 시스템용, 감독표 배포 API만 호출 가능). ADMIN이 발급·관리한다.
 /// 키 원문은 저장하지 않고 SHA-256 해시만 저장한다 (발급 시 1회만 표시).
 model ApiClient {

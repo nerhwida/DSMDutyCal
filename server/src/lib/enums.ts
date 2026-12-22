@@ -53,6 +53,10 @@ export const AUDIT_ACTIONS = [
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
+/** 접속기록(AccessLog) 종류. */
+export const ACCESS_ACTIONS = ['LOGIN', 'LOGIN_FAILED', 'LOGOUT', 'VIEW_TEACHERS', 'DOWNLOAD_BACKUP'] as const;
+export type AccessAction = (typeof ACCESS_ACTIONS)[number];
+
 /** 자율학습 운영 요일: 월(1) ~ 금(5). */
 export function isFriday(weekday: number): boolean {
   return weekday === 5;
