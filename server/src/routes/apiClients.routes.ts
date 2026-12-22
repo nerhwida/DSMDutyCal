@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { handle } from '../lib/http.js';
+import { handle, validateIdParams } from '../lib/http.js';
 import { requireAdmin, requireAuth } from '../permissions/middleware.js';
 import {
   createApiClient,
@@ -13,6 +13,7 @@ import {
 /** API 연동 계정 관리 (ADMIN 전용). */
 export const apiClientsRouter = Router();
 apiClientsRouter.use(requireAuth, requireAdmin);
+validateIdParams(apiClientsRouter);
 
 const nameSchema = z.string().trim().min(1, '연동 계정 이름을 입력해주세요.').max(50);
 

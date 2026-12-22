@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { handle } from '../lib/http.js';
+import { handle, validateIdParams } from '../lib/http.js';
 import { dateStringSchema } from '../lib/validation.js';
 import { requireAuth } from '../permissions/middleware.js';
 import type { AuthenticatedUser } from '../auth/authService.js';
@@ -14,6 +14,7 @@ import type { AuthenticatedUser } from '../auth/authService.js';
  */
 export const makeupRouter = Router();
 makeupRouter.use(requireAuth);
+validateIdParams(makeupRouter);
 
 const canEdit = (user: AuthenticatedUser, createdById: number | null) =>
   user.gradeHeadOf.length > 0 || createdById === user.id;
@@ -26,7 +27,7 @@ const recordSchema = z.object({
   courseName: text('강좌명', 100),
   instructorName: text('담당교사', 50),
   studentCount: z
-    .number({ required_error: '인원을 입력해주세요.', invalid_type_error: '인원을 숫자로 입력해주세요.' })
+    .number({ error: (issue) => (issue.input === undefined ? '인원을 입력해주세요.' : '인원을 숫자로 입력해주세요.') })
     .int('인원을 올바르게 입력해주세요.')
     .min(0, '인원을 올바르게 입력해주세요.')
     .max(999, '인원을 올바르게 입력해주세요.'),

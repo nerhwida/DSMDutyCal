@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import cors from 'cors';
 import express from 'express';
+import helmet from 'helmet';
 import { createSessionMiddleware } from './auth/session.js';
 import { authRouter } from './routes/auth.routes.js';
 import { teachersRouter, gradeOrderRouter } from './routes/teachers.routes.js';
@@ -19,6 +20,7 @@ import { historyRouter } from './routes/history.routes.js';
 import { backupRouter } from './routes/backup.routes.js';
 import { makeupRouter } from './routes/makeup.routes.js';
 import { accessLogsRouter } from './routes/accessLogs.routes.js';
+import { errorHandler } from './lib/http.js';
 import { restrictApiKeyToPublic } from './permissions/middleware.js';
 
 export function createApp() {
@@ -26,6 +28,16 @@ export function createApp() {
 
   // 리버스 프록시(nginx 등) 뒤에서 HTTPS로 서비스할 때: TRUST_PROXY=1 (secure 쿠키·클라이언트 IP 판단)
   if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
+
+  // 보안 응답 헤더 (CSP·HSTS·nosniff·클릭재킹 방지 등, X-Powered-By 제거).
+  // HTTPS로 서비스할 때만 http 요청을 https로 올리게 한다 (http로 쓰는 학교 내부 서버에서 화면이 깨지지 않도록).
+  const https = process.env.COOKIE_SECURE === 'true';
+  app.use(
+    helmet({
+      contentSecurityPolicy: { directives: { upgradeInsecureRequests: https ? [] : null } },
+      strictTransportSecurity: https && { maxAge: 365 * 24 * 60 * 60, includeSubDomains: false },
+    }),
+  );
 
   // 헬스 체크 (Docker HEALTHCHECK용, 세션 불필요)
   app.get('/api/health', (_req, res) => {
@@ -80,6 +92,8 @@ export function createApp() {
       res.sendFile(indexHtml);
     });
   }
+
+  app.use(errorHandler);
 
   return app;
 }

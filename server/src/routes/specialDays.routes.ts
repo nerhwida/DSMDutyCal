@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
+import { handle, validateIdParams } from '../lib/http.js';
 import { dateRange, isWeekend } from '../lib/dateUtils.js';
 import { dateStringSchema, gradeSchema, specialDayTypeSchema } from '../lib/validation.js';
 import { HOLIDAYS_BY_YEAR } from '../data/holidaysKr.js';
@@ -9,6 +10,7 @@ import { requireAuth, requireScheduleManager } from '../permissions/middleware.j
 
 export const specialDaysRouter = Router();
 specialDaysRouter.use(requireAuth);
+validateIdParams(specialDaysRouter);
 
 const ALL_GRADES = [1, 2, 3] as const;
 
@@ -16,7 +18,7 @@ const ALL_GRADES = [1, 2, 3] as const;
  * GET /api/special-days?year=&month= 또는 ?from=&to= — 특별 일정 조회 (로그인).
  * 특별 일정은 (날짜 × 학년) 단위 행이다. 전 학년 일정은 학년별 3행.
  */
-specialDaysRouter.get('/', async (req, res) => {
+specialDaysRouter.get('/', handle(async (req, res) => {
   const { year, month, from, to } = req.query;
   let where = {};
   if (typeof year === 'string' && typeof month === 'string') {
@@ -31,7 +33,7 @@ specialDaysRouter.get('/', async (req, res) => {
   }
   const days = await prisma.specialDay.findMany({ where, orderBy: [{ date: 'asc' }, { grade: 'asc' }] });
   res.json(days);
-});
+}));
 
 /** 적용 학년 (생략 시 전 학년). 중복 제거 후 정렬. */
 const gradesSchema = z
@@ -140,7 +142,7 @@ async function saveSpecialDays(input: {
  * 적용 학년(grades, 생략 시 전 학년)을 지정한다. 예: 2학년 수학여행 → grades: [2].
  * 해당 날짜·학년에 이미 배정이 있으면 confirmDeleteAssignments=true가 아닌 이상 409로 경고를 반환한다.
  */
-specialDaysRouter.post('/', requireScheduleManager, async (req, res) => {
+specialDaysRouter.post('/', requireScheduleManager, handle(async (req, res) => {
   const rangeParsed = rangeSchema.safeParse(req.body);
   const singleParsed = singleSchema.safeParse(req.body);
 
@@ -172,7 +174,7 @@ specialDaysRouter.post('/', requireScheduleManager, async (req, res) => {
     confirmDeleteAssignments: body.confirmDeleteAssignments ?? false,
   });
   res.status(result.status).json(result.body);
-});
+}));
 
 const groupUpdateSchema = z.object({
   ids: z.array(z.number().int().positive()).min(1),
@@ -188,7 +190,7 @@ const groupUpdateSchema = z.object({
  * 날짜·유형·일정명·감독 제외 학년을 바꿀 수 있다. 새로 제외되는 날짜·학년에 배정이 있으면 등록과 같은 경고 절차.
  * 제외에서 빠진 학년은 그날 다시 운영일이 된다 (배정은 부분 재편성 또는 미배정 칸 지정으로 채운다).
  */
-specialDaysRouter.put('/group', requireScheduleManager, async (req, res) => {
+specialDaysRouter.put('/group', requireScheduleManager, handle(async (req, res) => {
   const parsed = groupUpdateSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0]?.message ?? '입력값이 올바르지 않습니다.' });
@@ -206,7 +208,7 @@ specialDaysRouter.put('/group', requireScheduleManager, async (req, res) => {
     replaceIds: ids,
   });
   res.status(result.status).json(result.body);
-});
+}));
 
 const updateSchema = z.object({
   date: dateStringSchema.optional(),
@@ -216,7 +218,7 @@ const updateSchema = z.object({
 });
 
 /** PUT /api/special-days/:id — 특별 일정 1행(날짜·학년) 수정 (ADMIN, 학년부장). */
-specialDaysRouter.put('/:id', requireScheduleManager, async (req, res) => {
+specialDaysRouter.put('/:id', requireScheduleManager, handle(async (req, res) => {
   const id = Number(req.params.id);
   const parsed = updateSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -235,10 +237,10 @@ specialDaysRouter.put('/:id', requireScheduleManager, async (req, res) => {
     }
     throw err;
   }
-});
+}));
 
 /** DELETE /api/special-days?ids=1,2,3 — 여러 행 한 번에 삭제 (ADMIN, 학년부장). 화면의 "일정 1건"은 학년별 여러 행이다. */
-specialDaysRouter.delete('/', requireScheduleManager, async (req, res) => {
+specialDaysRouter.delete('/', requireScheduleManager, handle(async (req, res) => {
   const ids = String(req.query.ids ?? '')
     .split(',')
     .map(Number)
@@ -246,10 +248,10 @@ specialDaysRouter.delete('/', requireScheduleManager, async (req, res) => {
   if (ids.length === 0) return res.status(400).json({ error: '삭제할 일정을 지정해주세요.' });
   const { count } = await prisma.specialDay.deleteMany({ where: { id: { in: ids } } });
   res.json({ ok: true, deleted: count });
-});
+}));
 
 /** DELETE /api/special-days/:id — 특별 일정 1행 삭제 (ADMIN, 학년부장). */
-specialDaysRouter.delete('/:id', requireScheduleManager, async (req, res) => {
+specialDaysRouter.delete('/:id', requireScheduleManager, handle(async (req, res) => {
   const id = Number(req.params.id);
   const existing = await prisma.specialDay.findUnique({ where: { id } });
   if (!existing) {
@@ -257,12 +259,12 @@ specialDaysRouter.delete('/:id', requireScheduleManager, async (req, res) => {
   }
   await prisma.specialDay.delete({ where: { id } });
   res.json({ ok: true });
-});
+}));
 
 const seedHolidaysSchema = z.object({ year: z.number().int() });
 
 /** POST /api/special-days/seed-holidays — 연도별 법정 공휴일 시드 불러오기 (ADMIN, 학년부장). 공휴일은 전 학년. */
-specialDaysRouter.post('/seed-holidays', requireScheduleManager, async (req, res) => {
+specialDaysRouter.post('/seed-holidays', requireScheduleManager, handle(async (req, res) => {
   const parsed = seedHolidaysSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: '연도를 입력해주세요.' });
@@ -285,4 +287,4 @@ specialDaysRouter.post('/seed-holidays', requireScheduleManager, async (req, res
     ),
   );
   res.status(201).json(created);
-});
+}));

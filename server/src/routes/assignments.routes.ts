@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { handle } from '../lib/http.js';
+import { handle, validateIdParams } from '../lib/http.js';
 import { dateStringSchema, gradeSchema } from '../lib/validation.js';
 import { requireAuth, requireOwnAssignment } from '../permissions/middleware.js';
 import {
@@ -18,6 +18,7 @@ import {
 export const assignmentsRouter = Router();
 
 assignmentsRouter.use(requireAuth);
+validateIdParams(assignmentsRouter);
 
 const noteSchema = z.string().max(200).optional();
 

@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { loadAuthenticatedUser } from '../auth/authService.js';
+import { asyncMiddleware } from '../lib/http.js';
 import { prisma } from '../lib/prisma.js';
 import { authenticateApiKey } from '../services/apiClientService.js';
 
@@ -15,7 +16,7 @@ export const emailConsentRequired = () => process.env.EMAIL_CONSENT_REQUIRED !==
 /** 동의 전에도 쓸 수 있는 API: 내 정보 확인, (최초) PIN 변경, 동의·Google 계정 연결. 로그아웃은 requireAuth를 거치지 않는다. */
 const CONSENT_EXEMPT = new Set(['GET /api/auth/me', 'PUT /api/auth/pin', 'GET /api/auth/google/link']);
 
-export async function requireAuth(req: Request, res: Response, next: NextFunction) {
+export const requireAuth = asyncMiddleware(async (req, res, next) => {
   const teacherId = req.session.teacherId;
   if (!teacherId) {
     return res.status(401).json({ error: '로그인이 필요합니다.' });
@@ -39,13 +40,13 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     });
   }
   next();
-}
+});
 
 /**
  * API 연동 계정 키(헤더 X-API-Key) 또는 로그인 세션 중 하나를 요구한다.
  * 키는 ADMIN이 발급한 활성 연동 계정(ApiClient)의 키여야 한다.
  */
-export async function requireApiClientOrSession(req: Request, res: Response, next: NextFunction) {
+export const requireApiClientOrSession = asyncMiddleware(async (req, res, next) => {
   const key = req.header('x-api-key');
   if (key === undefined) return requireAuth(req, res, next);
 
@@ -55,7 +56,7 @@ export async function requireApiClientOrSession(req: Request, res: Response, nex
   }
   req.apiClient = client;
   next();
-}
+});
 
 /**
  * 연동 계정 키는 배포 API(/api/public/*)에서만 쓸 수 있다. 그 밖의 API에 키를 보내면
@@ -126,7 +127,7 @@ export function requireSelfOrAdmin(teacherIdGetter: (req: Request) => number | u
  * assignmentIdGetter는 요청에서 assignment id를 추출하는 함수다.
  */
 export function requireOwnAssignment(assignmentIdGetter: (req: Request) => number | undefined) {
-  return async (req: Request, res: Response, next: NextFunction) => {
+  return asyncMiddleware(async (req, res, next) => {
     const assignmentId = assignmentIdGetter(req);
     if (assignmentId === undefined || Number.isNaN(assignmentId)) {
       return res.status(400).json({ error: '배정 정보가 올바르지 않습니다.' });
@@ -140,5 +141,5 @@ export function requireOwnAssignment(assignmentIdGetter: (req: Request) => numbe
       return res.status(403).json({ error: '본인의 감독만 교체할 수 있습니다.' });
     }
     next();
-  };
+  });
 }

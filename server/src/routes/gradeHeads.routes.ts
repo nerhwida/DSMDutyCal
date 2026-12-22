@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
+import { handle } from '../lib/http.js';
 import { recordAudit } from '../lib/audit.js';
 import { requireAdmin, requireAuth } from '../permissions/middleware.js';
 
@@ -10,7 +11,7 @@ gradeHeadsRouter.use(requireAuth);
 const setGradeHeadSchema = z.object({ teacherId: z.number().int() });
 
 /** PUT /api/grade-heads/:grade — 학년부장 지정 (ADMIN 전용, 가정 10: 교사 1명당 최대 1개 학년). */
-gradeHeadsRouter.put('/:grade', requireAdmin, async (req, res) => {
+gradeHeadsRouter.put('/:grade', requireAdmin, handle(async (req, res) => {
   const grade = Number(req.params.grade);
   if (![1, 2, 3].includes(grade)) {
     return res.status(400).json({ error: '학년은 1~3 사이여야 합니다.' });
@@ -49,13 +50,13 @@ gradeHeadsRouter.put('/:grade', requireAdmin, async (req, res) => {
   });
 
   res.json(result);
-});
+}));
 
 /** GET /api/grade-heads — 학년부장 현황 조회 (로그인). */
-gradeHeadsRouter.get('/', async (_req, res) => {
+gradeHeadsRouter.get('/', handle(async (_req, res) => {
   const heads = await prisma.gradeHead.findMany({
     include: { teacher: { select: { id: true, name: true } } },
     orderBy: { grade: 'asc' },
   });
   res.json(heads);
-});
+}));
