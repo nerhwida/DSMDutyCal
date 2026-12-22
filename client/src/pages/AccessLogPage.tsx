@@ -19,6 +19,7 @@ const REASON_LABEL: Record<string, string> = {
   WRONG_PIN: 'PIN 불일치',
   NOT_REGISTERED: '연결되지 않은 Google 계정',
   NOT_SCHOOL_ACCOUNT: '학교 계정 아님',
+  GOOGLE_LINKED: 'Google 연결 계정의 PIN 로그인',
   INVALID_TOKEN: 'Google 인증 확인 실패',
 };
 

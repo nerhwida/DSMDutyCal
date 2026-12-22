@@ -17,6 +17,8 @@ export default defineConfig({
       SESSION_HOURS: '8',
       LOGIN_MAX_ATTEMPTS: '5',
       LOGIN_LOCKOUT_MINUTES: '5',
+      // 모든 테스트가 같은 IP(127.0.0.1)로 로그인하므로 크게 둔다. 제한 동작은 loginLimit.routes.test.ts에서 확인한다.
+      LOGIN_IP_MAX_FAILURES: '1000',
       ADMIN_NAME: '테스트관리자',
       ADMIN_INITIAL_PIN: '9999',
       CLIENT_ORIGIN: 'http://localhost:5173',

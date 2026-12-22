@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { generatePin, hashPin, verifyPin } from '../auth/pin.js';
+import { generatePin, hashPin } from '../auth/pin.js';
+import { confirmOwnPin, PIN_CONFIRM_BLOCKED_MESSAGE } from '../auth/pinConfirm.js';
+import { destroyTeacherSessions } from '../auth/prismaSessionStore.js';
 import { recordAudit } from '../lib/audit.js';
 import { recordAccess } from '../lib/accessLog.js';
 import {
@@ -18,13 +20,14 @@ import {
   requireScheduleManager,
   requireSelfOrAdmin,
 } from '../permissions/middleware.js';
-import { handle } from '../lib/http.js';
+import { handle, validateIdParams } from '../lib/http.js';
 import { listTeacherAssignments } from '../services/assignmentService.js';
 import { getRotationStatus } from '../services/schedulerService.js';
 
 export const teachersRouter = Router();
 
 teachersRouter.use(requireAuth);
+validateIdParams(teachersRouter);
 
 /** GET /api/teachers — 교사 관리 화면용 전체 목록 (활성/비활성 포함, 로그인만 하면 조회 가능). */
 teachersRouter.get('/', handle(async (req, res) => {
@@ -67,7 +70,7 @@ const createTeacherSchema = z.object({
 });
 
 /** POST /api/teachers — 교사 등록 (ADMIN). */
-teachersRouter.post('/', requireAdmin, async (req, res) => {
+teachersRouter.post('/', requireAdmin, handle(async (req, res) => {
   const parsed = createTeacherSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0]?.message ?? '입력값이 올바르지 않습니다.' });
@@ -80,7 +83,7 @@ teachersRouter.post('/', requireAdmin, async (req, res) => {
   await recordAudit(req.user!.id, 'CREATE_TEACHER', { teacherId: teacher.id, name: teacher.name });
   const { pinHash: _pinHash, ...safeTeacher } = teacher;
   res.status(201).json(safeTeacher);
-});
+}));
 
 const updateTeacherSchema = z.object({
   name: z.string().min(1).optional(),
@@ -89,7 +92,7 @@ const updateTeacherSchema = z.object({
 });
 
 /** PUT /api/teachers/:id — 교사 정보 수정/비활성화 (ADMIN). */
-teachersRouter.put('/:id', requireAdmin, async (req, res) => {
+teachersRouter.put('/:id', requireAdmin, handle(async (req, res) => {
   const id = Number(req.params.id);
   const parsed = updateTeacherSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -100,12 +103,14 @@ teachersRouter.put('/:id', requireAdmin, async (req, res) => {
     return res.status(404).json({ error: '해당 교사를 찾을 수 없습니다.' });
   }
   const teacher = await prisma.teacher.update({ where: { id }, data: parsed.data });
+  if (parsed.data.active === false) await destroyTeacherSessions([id]);
+  await recordAudit(req.user!.id, 'UPDATE_TEACHER', { teacherId: id, name: existing.name, changes: parsed.data });
   const { pinHash: _pinHash, ...safeTeacher } = teacher;
   res.json(safeTeacher);
-});
+}));
 
 /** DELETE /api/teachers/:id — 감독 기록이 없는 교사만 완전 삭제 가능 (ADMIN). */
-teachersRouter.delete('/:id', requireAdmin, async (req, res) => {
+teachersRouter.delete('/:id', requireAdmin, handle(async (req, res) => {
   const id = Number(req.params.id);
   const teacher = await prisma.teacher.findUnique({ where: { id } });
   if (!teacher) {
@@ -136,8 +141,9 @@ teachersRouter.delete('/:id', requireAdmin, async (req, res) => {
     prisma.initialCount.deleteMany({ where: { teacherId: id } }),
     prisma.teacher.delete({ where: { id } }),
   ]);
+  await recordAudit(req.user!.id, 'DELETE_TEACHER', { teacherId: id, name: teacher.name });
   res.json({ ok: true });
-});
+}));
 
 const resetPinSchema = z.object({ newPin: pinSchema.optional() });
 
@@ -155,8 +161,9 @@ teachersRouter.post(
   handle(async (req, res) => {
     const parsed = resetAllSchema.safeParse(req.body ?? {});
     if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? '입력값이 올바르지 않습니다.' });
-    const admin = await prisma.teacher.findUniqueOrThrow({ where: { id: req.user!.id } });
-    if (!(await verifyPin(parsed.data.adminPin, admin.pinHash))) {
+    const confirmed = await confirmOwnPin(req.user!.id, parsed.data.adminPin);
+    if (confirmed === 'BLOCKED') return res.status(429).json({ error: PIN_CONFIRM_BLOCKED_MESSAGE });
+    if (confirmed === 'WRONG') {
       return res.status(401).json({ error: '관리자 PIN이 올바르지 않습니다.' });
     }
     const teachers = await prisma.teacher.findMany({
@@ -178,13 +185,14 @@ teachersRouter.post(
     }
     // 중간에 실패해 일부만 바뀌면 누구의 PIN이 바뀌었는지 알 수 없으므로 한꺼번에 반영한다.
     await prisma.$transaction(updates);
+    await destroyTeacherSessions(teachers.map((t) => t.id), { pinOnly: true });
     await recordAudit(req.user!.id, 'RESET_PIN', { all: true, count: pins.length });
     res.set('Cache-Control', 'no-store').json({ ok: true, count: pins.length, pins });
   }),
 );
 
 /** POST /api/teachers/:id/reset-pin — PIN 초기화 (ADMIN). */
-teachersRouter.post('/:id/reset-pin', requireAdmin, async (req, res) => {
+teachersRouter.post('/:id/reset-pin', requireAdmin, handle(async (req, res) => {
   const id = Number(req.params.id);
   const parsed = resetPinSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -201,9 +209,11 @@ teachersRouter.post('/:id/reset-pin', requireAdmin, async (req, res) => {
     where: { id },
     data: { pinHash, mustChangePin: true, failedLoginCount: 0, lockedUntil: null },
   });
+  // 관리자 본인의 PIN을 초기화한 경우 지금 쓰는 화면은 남긴다.
+  await destroyTeacherSessions([id], { pinOnly: true, exceptSid: req.sessionID });
   await recordAudit(req.user!.id, 'RESET_PIN', { teacherId: id });
   res.set('Cache-Control', 'no-store').json({ ok: true, newPin });
-});
+}));
 
 /**
  * DELETE /api/teachers/:id/email — 교사의 Google 계정 연결 해제 (ADMIN). 잘못 연결했거나 계정에 문제가 있을 때,
@@ -217,6 +227,8 @@ teachersRouter.delete(
     const teacher = await prisma.teacher.findUnique({ where: { id } });
     if (!teacher) return res.status(404).json({ error: '해당 교사를 찾을 수 없습니다.' });
     await prisma.teacher.update({ where: { id }, data: { email: null, emailConsentAt: null } });
+    // 이미 로그인한 세션이 남아 있으면 그 세션에서 다른 Google 계정을 바로 연결할 수 있으므로 모두 끝낸다.
+    await destroyTeacherSessions([id]);
     await recordAudit(req.user!.id, 'WITHDRAW_EMAIL', { teacherId: id, email: teacher.email, byAdmin: true });
     res.json({ ok: true });
   }),
@@ -235,7 +247,7 @@ const teacherGradeSchema = z.object({
 teachersRouter.put(
   '/:id/grades',
   requireGradeScope((req) => teacherGradeSchema.safeParse(req.body).data?.grade),
-  async (req, res) => {
+  handle(async (req, res) => {
     const teacherId = Number(req.params.id);
     const parsed = teacherGradeSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -262,7 +274,7 @@ teachersRouter.put(
       },
     });
     res.json(result);
-  },
+  }),
 );
 
 /** GET /api/teachers/:id/assignments?from=&to= — 맞교환 대상 교사의 감독 목록 (확정 월만, 로그인). */
@@ -284,21 +296,21 @@ const unavailableSchema = z.object({
 teachersRouter.get(
   '/:id/unavailable',
   requireSelfOrAdmin((req) => Number(req.params.id)),
-  async (req, res) => {
+  handle(async (req, res) => {
     const teacherId = Number(req.params.id);
     const list = await prisma.teacherUnavailableDate.findMany({
       where: { teacherId },
       orderBy: { date: 'asc' },
     });
     res.json(list);
-  },
+  }),
 );
 
 /** POST /api/teachers/:id/unavailable — 감독 불가일 등록 (본인, ADMIN). */
 teachersRouter.post(
   '/:id/unavailable',
   requireSelfOrAdmin((req) => Number(req.params.id)),
-  async (req, res) => {
+  handle(async (req, res) => {
     const teacherId = Number(req.params.id);
     const parsed = unavailableSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -310,14 +322,14 @@ teachersRouter.post(
       create: { teacherId, date: parsed.data.date, reason: parsed.data.reason },
     });
     res.status(201).json(created);
-  },
+  }),
 );
 
 /** DELETE /api/teachers/:id/unavailable/:recordId — 감독 불가일 삭제 (본인, ADMIN). */
 teachersRouter.delete(
   '/:id/unavailable/:recordId',
   requireSelfOrAdmin((req) => Number(req.params.id)),
-  async (req, res) => {
+  handle(async (req, res) => {
     const teacherId = Number(req.params.id);
     const recordId = Number(req.params.recordId);
     const record = await prisma.teacherUnavailableDate.findUnique({ where: { id: recordId } });
@@ -326,7 +338,7 @@ teachersRouter.delete(
     }
     await prisma.teacherUnavailableDate.delete({ where: { id: recordId } });
     res.json({ ok: true });
-  },
+  }),
 );
 
 const ymSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, '월은 YYYY-MM 형식이어야 합니다.');
@@ -393,7 +405,7 @@ const weekdayExclusionsSchema = z.array(
 teachersRouter.put(
   '/:id/weekday-exclusions',
   requireSelfOrAdmin((req) => Number(req.params.id)),
-  async (req, res) => {
+  handle(async (req, res) => {
     const teacherId = Number(req.params.id);
     const parsed = weekdayExclusionsSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -409,7 +421,7 @@ teachersRouter.put(
 
     const list = await prisma.teacherWeekdayExclusion.findMany({ where: { teacherId } });
     res.json(list);
-  },
+  }),
 );
 
 const orderSchema = z.object({
@@ -432,7 +444,7 @@ gradeOrderRouter.get(
 gradeOrderRouter.put(
   '/:grade/order',
   requireGradeScope((req) => Number(req.params.grade)),
-  async (req, res) => {
+  handle(async (req, res) => {
     const grade = Number(req.params.grade);
     const parsed = orderSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -462,5 +474,5 @@ gradeOrderRouter.put(
       orderBy: { [field]: 'asc' },
     });
     res.json(updated);
-  },
+  }),
 );

@@ -8,6 +8,24 @@ const TOUCH_THRESHOLD_MS = 5 * 60 * 1000;
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
+ * 교사의 로그인 세션을 끝낸다. PIN이나 연결된 Google 계정을 바꿔도 이미 로그인한 세션은 저절로 끝나지 않으므로,
+ * 계정에 문제가 있어 초기화·연결 해제한 경우 그 세션으로 계속 쓰지 못하게 한다.
+ * pinOnly: PIN으로 로그인한 세션만 (PIN이 바뀐 경우). exceptSid: 남겨 둘 세션 (본인이 지금 쓰는 화면).
+ */
+export async function destroyTeacherSessions(teacherIds: number[], options: { pinOnly?: boolean; exceptSid?: string } = {}) {
+  const targets = new Set(teacherIds);
+  const rows = await prisma.session.findMany();
+  const sids = rows
+    .filter((row) => {
+      const data = JSON.parse(row.data) as session.SessionData;
+      if (data.teacherId === undefined || !targets.has(data.teacherId)) return false;
+      return row.sid !== options.exceptSid && !(options.pinOnly && data.loginMethod === 'GOOGLE');
+    })
+    .map((row) => row.sid);
+  if (sids.length > 0) await prisma.session.deleteMany({ where: { sid: { in: sids } } });
+}
+
+/**
  * express-session 저장소를 DB(Session 테이블)에 둔다.
  * 기본 MemoryStore는 서버를 재시작·업데이트할 때마다 모든 사용자가 로그아웃되고, 운영 환경용이 아니다.
  */

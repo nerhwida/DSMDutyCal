@@ -2,7 +2,10 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { login } from '../auth/authService.js';
-import { hashPin, isValidPinFormat, verifyPin } from '../auth/pin.js';
+import { reserveLoginAttempt } from '../auth/loginLimiter.js';
+import { hashPin, isValidPinFormat } from '../auth/pin.js';
+import { confirmOwnPin, PIN_CONFIRM_BLOCKED_MESSAGE } from '../auth/pinConfirm.js';
+import { destroyTeacherSessions } from '../auth/prismaSessionStore.js';
 import { emailConsentRequired, requireAuth } from '../permissions/middleware.js';
 import { handle } from '../lib/http.js';
 import { recordAudit } from '../lib/audit.js';
@@ -28,10 +31,19 @@ const loginSchema = z.object({
 });
 
 /** POST /api/auth/login — 이름 + PIN 로그인. (로그인 화면에 교사 목록을 공개하지 않는다.) */
-authRouter.post('/login', async (req, res) => {
+authRouter.post('/login', handle(async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'ID 또는 PASSWD가 올바르지 않습니다.' });
+  }
+
+  const attempt = reserveLoginAttempt(req.ip ?? '');
+  if (attempt.blocked) {
+    // 막힌 요청까지 접속기록에 남기면 공격자가 기록을 끝없이 늘릴 수 있으므로 남기지 않는다 (한도까지의 실패는 남아 있다).
+    res.set('Retry-After', String(Math.ceil((attempt.resetAt.getTime() - Date.now()) / 1000)));
+    return res.status(429).json({
+      error: '같은 네트워크에서 로그인 실패가 너무 많았습니다. 나중에 다시 시도하거나 학교 Google 계정으로 로그인해주세요.',
+    });
   }
 
   const result = await login(parsed.data.name, parsed.data.pin);
@@ -48,6 +60,9 @@ authRouter.post('/login', async (req, res) => {
     }
     return res.status(401).json({ error: 'ID 또는 PASSWD가 올바르지 않습니다.' });
   }
+
+  // PIN이 맞았으므로 추측 시도로 세지 않는다 (아래에서 Google 로그인을 안내하는 경우 포함).
+  attempt.release();
 
   // Google 계정을 연결한 교사는 PIN으로 로그인할 수 없다 (PIN이 새어도 들어올 수 없게). PIN이 맞았을 때만 알려 준다.
   if (!pinLoginForLinkedAllowed()) {
@@ -73,7 +88,7 @@ authRouter.post('/login', async (req, res) => {
       detail: { method: 'PIN' },
     }).then(() => res.json({ ok: true, mustChangePin: result.mustChangePin }));
   });
-});
+}));
 
 // ---------------------------------------------------------------------------
 // Google 계정(학교 Workspace) 로그인
@@ -196,7 +211,7 @@ const pinChangeSchema = z.object({
 });
 
 /** PUT /api/auth/pin — 본인 PIN 변경. */
-authRouter.put('/pin', requireAuth, async (req, res) => {
+authRouter.put('/pin', requireAuth, handle(async (req, res) => {
   const parsed = pinChangeSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: '현재 PIN과 새 PIN을 올바르게 입력해주세요.' });
@@ -205,13 +220,9 @@ authRouter.put('/pin', requireAuth, async (req, res) => {
     return res.status(400).json({ error: '새 PIN은 숫자 4~6자리로 입력해주세요.' });
   }
 
-  const teacher = await prisma.teacher.findUnique({ where: { id: req.user!.id } });
-  if (!teacher) {
-    return res.status(401).json({ error: '세션이 유효하지 않습니다.' });
-  }
-
-  const valid = await verifyPin(parsed.data.currentPin, teacher.pinHash);
-  if (!valid) {
+  const confirmed = await confirmOwnPin(req.user!.id, parsed.data.currentPin);
+  if (confirmed === 'BLOCKED') return res.status(429).json({ error: PIN_CONFIRM_BLOCKED_MESSAGE });
+  if (confirmed === 'WRONG') {
     return res.status(401).json({ error: '현재 PIN이 올바르지 않습니다.' });
   }
   // 초기화 PIN(예: 0000)을 그대로 쓰지 못하게 한다
@@ -221,9 +232,11 @@ authRouter.put('/pin', requireAuth, async (req, res) => {
 
   const pinHash = await hashPin(parsed.data.newPin);
   await prisma.teacher.update({
-    where: { id: teacher.id },
+    where: { id: req.user!.id },
     data: { pinHash, mustChangePin: false },
   });
+  // 이전 PIN으로 로그인한 다른 기기는 로그아웃시킨다.
+  await destroyTeacherSessions([req.user!.id], { pinOnly: true, exceptSid: req.sessionID });
 
   res.json({ ok: true });
-});
+}));

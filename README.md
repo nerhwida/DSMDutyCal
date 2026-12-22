@@ -112,6 +112,7 @@ Copy-Item .env.example server\.env
 | `SESSION_HOURS` | 로그인 유지 시간 | `8` |
 | `ADMIN_NAME` / `ADMIN_INITIAL_PIN` | 최초 실행 시 자동 생성되는 관리자 계정 | `관리자` / `0000` |
 | `LOGIN_MAX_ATTEMPTS` / `LOGIN_LOCKOUT_MINUTES` | 로그인 실패 잠금 정책 | `5` / `5` |
+| `LOGIN_IP_MAX_FAILURES` / `LOGIN_IP_WINDOW_MINUTES` | 같은 IP의 PIN 로그인 실패 한도와 기간(분). 학교에서 여러 교사가 같은 공인 IP를 쓰면 함께 세어진다 | `20` / `60` |
 | `DUTYCAL_PORT` | (Docker) 서버에서 접속할 포트 | `8080` |
 | `COOKIE_SECURE` | HTTPS로 서비스하면 `true` | `false` |
 | `TRUST_PROXY` | 리버스 프록시(nginx 등) 뒤라면 `1` | (없음) |
@@ -279,7 +280,8 @@ DSMDutyCal/
 - [ ] `.env`와 DB 파일(`*.db`)이 저장소에 올라가지 않는다(`.gitignore`에 포함됨).
 - [ ] HTTPS로 서비스한다면 `.env`에 `COOKIE_SECURE=true`를 설정했다 (리버스 프록시 뒤라면 `TRUST_PROXY=1`도).
 - [ ] 리버스 프록시가 `X-Forwarded-For`를 넘긴다 (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
-      설정하지 않으면 **접속기록** 탭의 IP가 모두 프록시 주소로 남는다.
+      설정하지 않으면 **접속기록** 탭의 IP가 모두 프록시 주소로 남고, 한 사람의 로그인 실패로 전체 PIN 로그인이 막힐 수 있다.
+- [ ] nginx 버전을 숨겼다 (`http` 블록에 `server_tokens off;`).
 - [ ] 샘플 시드(`npm run prisma:seed`)를 운영 DB에 실행하지 않았다.
 - [ ] 정기적으로 **설정 → 백업 파일 내려받기**로 백업을 받아 서버 밖에 보관한다.
 

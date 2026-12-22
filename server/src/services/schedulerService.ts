@@ -9,7 +9,7 @@ import {
   type WeekdayExclusionReason,
 } from '../lib/enums.js';
 import type { AuthenticatedUser } from '../auth/authService.js';
-import { verifyPin } from '../auth/pin.js';
+import { confirmOwnPin, PIN_CONFIRM_BLOCKED_MESSAGE } from '../auth/pinConfirm.js';
 import {
   excludedGradesByDate,
   generateSchedule,
@@ -579,8 +579,9 @@ export async function resetMonthPlan(year: number, month: number, grade: Grade, 
  * 월 마감 기능은 오너 결정으로 없앴다. 예전에 마감된 월을 되돌릴 수 있도록 해제만 남긴다.
  */
 export async function reopenMonthPlan(year: number, month: number, grade: Grade, actorId: number, pin: string) {
-  const actor = await prisma.teacher.findUniqueOrThrow({ where: { id: actorId } });
-  if (!(await verifyPin(pin, actor.pinHash))) {
+  const confirmed = await confirmOwnPin(actorId, pin);
+  if (confirmed === 'BLOCKED') throw new ServiceError(429, PIN_CONFIRM_BLOCKED_MESSAGE);
+  if (confirmed === 'WRONG') {
     throw new ServiceError(401, 'PIN이 올바르지 않습니다.');
   }
   const status = await getPlanStatus(year, month, grade);

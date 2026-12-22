@@ -3,7 +3,7 @@ import express, { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { handle } from '../lib/http.js';
 import { recordAccess } from '../lib/accessLog.js';
-import { verifyPin } from '../auth/pin.js';
+import { confirmOwnPin, PIN_CONFIRM_BLOCKED_MESSAGE } from '../auth/pinConfirm.js';
 import { requireAdmin, requireAuth } from '../permissions/middleware.js';
 import {
   cancelRestore,
@@ -61,8 +61,9 @@ backupRouter.post(
   express.raw({ type: 'application/octet-stream', limit: MAX_UPLOAD }),
   handle(async (req, res) => {
     const pin = req.header('x-admin-pin');
-    const actor = await prisma.teacher.findUniqueOrThrow({ where: { id: req.user!.id } });
-    if (!pin || !(await verifyPin(pin, actor.pinHash))) {
+    const confirmed = pin ? await confirmOwnPin(req.user!.id, pin) : 'WRONG';
+    if (confirmed === 'BLOCKED') return res.status(429).json({ error: PIN_CONFIRM_BLOCKED_MESSAGE });
+    if (confirmed === 'WRONG') {
       return res.status(401).json({ error: 'PIN이 올바르지 않습니다.' });
     }
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
