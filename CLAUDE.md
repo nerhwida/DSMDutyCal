@@ -395,6 +395,18 @@ REQUIREMENTS.md의 데이터 모델(§4)에는 `Teacher.sortOrder` 하나만 있
   PowerShell 5.1로 한글 환경변수를 `.ps1`에서 설정하면 UTF-8 BOM이 없을 때 깨지므로 주의한다
   (실제 배포는 compose의 `.env`가 UTF-8로 읽혀 문제없다).
 
+- **`deploy.sh`의 배포 전 백업**도 컨테이너 안에서 `VACUUM INTO`로 만든다. 백업에 실패하거나 컨테이너가 꺼져 있으면
+  배포를 중단한다 (최초 설치 등은 `SKIP_BACKUP=1`).
+
+### 접속기록과 개인정보 노출 범위
+- `lib/accessLog.ts` `recordAccess`: 로그인·실패·로그아웃, 관리자·학년부장의 교사 목록 조회, 백업 내려받기를 `AccessLog`에
+  남긴다(IP 포함). 기록 실패가 요청을 막지 않는다. 관리 작업은 지금처럼 `AuditLog`(`recordAudit`)에 남긴다.
+  - 이름 칸에 PIN을 잘못 넣는 경우가 있어, 로그인 실패는 등록된 이름일 때만 이름을 남긴다.
+  - 교사 삭제를 막지 않도록 FK가 없다. 조회는 `GET /api/access-logs`(ADMIN)뿐이고 수정·삭제 API는 없다.
+- 감독 불가일 **사유**는 관리자·본인에게만 보낸다. 학년부장은 날짜만, 일반 교사는 받지 않는다(`GET /api/teachers`).
+  Hard Rule 사유 문구(`rules.ts`)는 교체 화면에서 모든 교사에게 보이므로 여기에도 사유를 넣지 않는다.
+- PIN 초기화는 `generatePin()`(crypto)으로 교사마다 다르게 만들고, 응답에서 한 번만 보여 준다.
+
 ### 테스트 전략 (서버)
 - `vitest.config.ts`는 `fileParallelism: false`로 설정되어 있다.
   - 모든 테스트 파일이 **디스크의 SQLite 파일 하나**(`server/prisma/test.db`)를 공유한다.

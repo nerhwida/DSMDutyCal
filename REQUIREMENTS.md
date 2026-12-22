@@ -7,6 +7,15 @@
 
 ## 개정 이력
 
+### 2026-12-22 개정 (정보보안 점검 보완)
+
+| 구분 | 변경 내용 | 관련 절 |
+|---|---|---|
+| 변경 | **감독 불가일 사유는 관리자·본인만** 볼 수 있다. 학년부장은 날짜만, 일반 교사는 받지 않는다. 교체·편성 화면의 불가 사유에도 `감독 불가일`로만 표시한다. | F2, F6, §7 |
+| 변경 | **전체 PIN 일괄 초기화**: 같은 값(기본 0000) 대신 교사마다 다른 임의 6자리. 새 PIN 목록은 초기화 직후 한 번만 표시. | F2, §7 |
+| 추가 | **접속기록** (AccessLog): 로그인·로그인 실패·로그아웃, 관리자·학년부장의 교사 목록 조회, 백업 내려받기를 IP와 함께 기록. 관리자 '접속기록' 탭에서 조회, 기본 730일 보관. | §4, §7 |
+| 변경 | `deploy.sh`의 배포 전 백업을 `VACUUM INTO`로 만들고, 백업에 실패하면 배포를 중단. | §8 |
+
 ### 2026-11-02 개정 (프로젝트 오너 결정 반영)
 
 | 구분 | 변경 내용 | 관련 절 |
@@ -258,6 +267,10 @@ SQLite는 Prisma 네이티브 `enum`을 지원하지 않으므로 enum 성격의
 ### AuditLog (관리 작업 기록)
 - `actorId`, `action ('GENERATE'|'REGENERATE'|'CONFIRM'|'CLOSE'|'REOPEN'|'SET_GRADE_HEAD'|'RESET_PIN'|'CREATE_API_CLIENT' 등)`, `target (JSON)`, `createdAt`
 
+### AccessLog (접속기록) *(추가)*
+- `createdAt`, `action ('LOGIN'|'LOGIN_FAILED'|'LOGOUT'|'VIEW_TEACHERS'|'DOWNLOAD_BACKUP')`, `teacherId (nullable, FK 없음)`, `teacherName`, `ip`, `detail (JSON)`
+- 보관 기간은 `ACCESS_LOG_KEEP_DAYS`(기본 730일, 최소 365일). 지난 기록은 자동 삭제한다.
+
 ### Setting
 - `key`, `value` (예: `sessionHours`) — 현재 사용하는 설정 항목 없음 (예약)
 
@@ -433,7 +446,7 @@ SQLite는 Prisma 네이티브 `enum`을 지원하지 않으므로 enum 성격의
 - 달력의 교사명 클릭 → 해당 위치에 팝오버 표시:
   - 날짜·요일·학년, 현재 감독
   - 교사 목록: 가능한 교사는 선택 가능, 불가 교사는 **비활성 + 사유 표시**
-    (`방과후 수업`, `감독 불가일(출장)`, `같은 날 2학년 감독 중`, `해당 학년 미지정`, `금요일 감독 제외`)
+    (`방과후 수업`, `감독 불가일`, `같은 날 2학년 감독 중`, `해당 학년 미지정`, `금요일 감독 제외`)
   - 각 교사 옆에 이번 달 해당 그룹 감독 횟수 표시 (선택 참고용)
   - 메모(선택). 변경자는 로그인 정보로 자동 기록
   - `[취소] [변경]`
@@ -637,7 +650,7 @@ interface HardRule {       // 후보 제외 규칙
 | DELETE | /api/me/email | 동의 철회 (이메일 삭제) | 로그인 |
 | GET/POST/PUT/DELETE | /api/teachers | 교사 CRUD | ADMIN (조회는 로그인) |
 | POST | /api/teachers/:id/reset-pin | PIN 초기화 | ADMIN |
-| POST | /api/teachers/reset-pin-all | 관리자를 뺀 교사 전원 PIN 일괄 초기화 `{newPin='0000', adminPin}` (다음 로그인 때 변경 강제) | ADMIN (본인 PIN 재확인) |
+| POST | /api/teachers/reset-pin-all | 관리자를 뺀 교사 전원 PIN 일괄 초기화 `{adminPin}` → `{count, pins}` (교사마다 다른 임의 6자리, 다음 로그인 때 변경 강제) | ADMIN (본인 PIN 재확인) |
 | PUT | /api/grade-heads/:grade | 학년부장 지정 | ADMIN |
 | PUT | /api/teachers/:id/grades | 학년 감독 가능 여부 | ADMIN, 해당 학년부장 |
 | PUT | /api/grades/:grade/order | 순환 순서 변경 `{rotationGroup, teacherIds}` | ADMIN, 해당 학년부장 |
@@ -693,6 +706,7 @@ interface HardRule {       // 후보 제외 규칙
 | DELETE | /api/backup/restore | 대기 중인 복원 취소 | ADMIN |
 | GET | /api/backup/monthly | 월초 자동 백업 목록 | ADMIN |
 | GET | /api/backup/monthly/:fileName | 자동 백업 다운로드 (`monthly-YYYY-MM.db`) | ADMIN |
+| GET | /api/access-logs?from=&to=&action=&page= | 접속기록 조회 (최신순 100건씩) | ADMIN |
 | GET | /api/health | 헬스 체크 (Docker) | 공개 |
 | ~~GET/PUT~~ | ~~/api/settings~~ | 시스템 설정 — 설정 항목이 정의되지 않아 보류 | ADMIN |
 
