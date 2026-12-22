@@ -185,8 +185,13 @@ $env:NODE_OPTIONS = "--use-system-ca"
   - 테스트는 `googleOAuth.exchangeCode`를 바꿔 끼우고(`googleAuth.routes.test.ts`), vitest `test.env`에 가짜 GOOGLE_* 값이 있다.
 - 서버가 Google에 직접 요청하므로 TLS를 가로채는 개발 PC에서 실제로 시험하려면 서버도 `NODE_OPTIONS=--use-system-ca`로 띄운다
   (Docker 이미지는 이미 설정됨). 개발용 리디렉션 URI(`http://localhost:5173/api/auth/google/callback`)는 GCP에 따로 등록해야 한다.
-- 로그인 화면은 Google(왼쪽)과 ID·PIN(오른쪽, 좁은 화면은 아래)을 함께 보여 준다 (미연결 교사는 PIN으로 들어가 동의·연결).
-  서버는 연결한 교사의 PIN 로그인도 받는다.
+- 로그인 화면(`/`)은 Google 계정만 보여 주고, ID·PIN은 별도 주소 **`/pin`**(`PinLoginPage`, `App.tsx`가 pathname으로 고른다)에서만 받는다.
+  메인 화면 아래의 작은 링크로 들어간다. 미연결 교사가 처음 들어와 동의·연결하는 용도다. PIN 로그인 뒤에는 주소를 `/`로 바꾼다.
+- **연결한 교사는 PIN으로 로그인할 수 없다** (오너 결정, 2026-12-22): `POST /api/auth/login`이 PIN이 맞은 뒤 email이 있으면 403
+  `{ requiresGoogle }`(접속기록 `LOGIN_FAILED`/`GOOGLE_LINKED`). 틀린 PIN은 평소대로 401이라 연결 여부가 드러나지 않는다.
+  Google 장애 등 비상시 `.env`의 `PIN_LOGIN_FOR_LINKED=true`로 허용한다. PIN 재확인(마감 해제·복원·전체 PIN 초기화)은 그대로라 관리자는 PIN을 계속 써야 한다.
+- 관리자는 'Google 계정 연결 현황'에서 교사의 연결을 해제할 수 있다 (`DELETE /api/teachers/:id/email`, 감사 로그 `WITHDRAW_EMAIL` + `byAdmin`).
+  해제하면 그 교사는 다시 `/pin`으로 들어와 연결을 새로 한다.
 - **동의는 필수다** (오너 결정): `requireAuth`가 이메일 미연결 교사(관리자 포함)에게 `GET /api/auth/me`, `PUT /api/auth/pin`,
   `GET /api/auth/google/link` 말고는 403 `{ requiresEmailConsent }`를 준다 (`CONSENT_EXEMPT`, 메서드+경로로 비교).
   화면은 `App.tsx`가 PIN 변경 다음에 `GoogleLinkDialog required`만 보여 주고, '동의하지 않음'은 로그아웃이다. 철회하면 다시 막힌다.

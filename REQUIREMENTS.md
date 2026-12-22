@@ -23,6 +23,7 @@
 | 추가 | **학교 이메일 인증 로그인**: `@dsm.hs.kr` 메일만 등록할 수 있다. 교사가 로그인 후 **개인정보 수집·이용 동의**(수집 항목: 학교 이메일·동의 일시, 목적: 로그인 본인 확인, 보유: 동의 철회·계정 삭제 시까지, 거부 시 ID·PIN 로그인 유지)를 하고 메일로 받은 6자리 코드로 주소를 인증하면, 이후 이메일 인증 코드로 로그인할 수 있다. 코드는 10분 유효, 5회 틀리면 무효, 재발송 1분 간격. 동의는 내 정보에서 철회(이메일 즉시 삭제). 이메일은 본인·ADMIN만 볼 수 있다. 전환 기간에는 ID·PIN 로그인도 유지한다. 인증 메일 발송은 SMTP를 쓰며 앱 알림 정책(외부 알림 없음)과는 별개다. | 가정 9, §4 Teacher·EmailCode, F1, §7 |
 | 변경 | **개인정보 수집·이용 동의는 필수**: 동의하고 이메일을 등록하기 전에는 관리자를 포함해 서비스를 이용할 수 없다(서버가 동의·등록 API 외 403). 동의하지 않으면 로그아웃, 철회하면 다시 동의할 때까지 이용 중지. 메일 장애 등 비상시 `EMAIL_CONSENT_REQUIRED=false`로 끌 수 있다. | F1, 가정 9 |
 | 변경 | **Google 계정 로그인으로 전환** (같은 날): 메일 인증 코드(SMTP) 대신 **학교 Google Workspace 계정(GCP OAuth, Internal)** 으로 로그인한다. 동의창에서 동의한 뒤 Google 계정을 연결하면(인증된 @dsm.hs.kr 계정만) 이메일·동의 일시를 저장하고, 이후 Google 계정으로 로그인한다. 인증 코드·메일 발송은 없앴다(EmailCode 삭제). 수집 항목·보유 기간·철회·동의 필수는 위와 같다. | 가정 9, §4, F1, §7 |
+| 변경 | **PIN 로그인 분리·제한** (2026-12-22): 로그인 화면은 Google 계정만 보여 주고, ID·PIN 로그인은 별도 화면(`/pin`)으로 옮긴다(미연결 교사가 처음 연결할 때 사용). Google 계정을 연결한 교사는 PIN으로 로그인할 수 없다(비상시 `PIN_LOGIN_FOR_LINKED=true`로 허용). 관리자는 교사의 Google 계정 연결을 해제할 수 있다. | F1 |
 
 ### 2026-09-29 개정 (개발 중 프로젝트 오너 결정 반영)
 
@@ -647,6 +648,7 @@ interface HardRule {       // 후보 제외 규칙
 | PUT | /api/auth/pin | 본인 PIN 변경 | 로그인 |
 | GET | /api/auth/google/login · /api/auth/google/callback | Google 계정 로그인 시작 · Google이 돌려보내는 주소 | 공개 |
 | GET | /api/auth/google/link?consent=1 | 동의 후 내 계정에 학교 Google 계정 연결 | 로그인 |
+| DELETE | /api/teachers/:id/email | 교사의 Google 계정 연결 해제 | ADMIN |
 | DELETE | /api/me/email | 동의 철회 (이메일 삭제) | 로그인 |
 | GET/POST/PUT/DELETE | /api/teachers | 교사 CRUD | ADMIN (조회는 로그인) |
 | POST | /api/teachers/:id/reset-pin | PIN 초기화 | ADMIN |
