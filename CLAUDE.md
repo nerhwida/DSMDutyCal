@@ -425,7 +425,9 @@ REQUIREMENTS.md의 데이터 모델(§4)에는 `Teacher.sortOrder` 하나만 있
 - 보안 헤더는 `helmet`. HSTS와 `upgrade-insecure-requests`는 `COOKIE_SECURE=true`일 때만 켠다 (http로 쓰는 서버 대비).
   외부 스크립트·글꼴·이미지를 추가하면 CSP에 막히므로 `app.ts`에서 허용해야 한다.
 - 의존성 버전(2026-12-22): helmet은 **8.1.0으로 고정**했다(9.0.0은 나온 지 2주가 안 되어 보류). zod는 취약점(GHSA-mrhx-c7xc-m3w5, 4.6.6에서 수정)
-  때문에 **4.x**를 쓴다(오류 메시지는 `{ error: … }` 형식). vite 5·vitest 2에는 개발 전용 취약점이 남아 있다(메이저 업그레이드 필요, 운영 서버와 무관).
+  때문에 **4.x**를 쓴다(오류 메시지는 `{ error: … }` 형식). 개발 도구는 취약점 때문에 vite **6.4.6**·@vitejs/plugin-react 4.7·vitest **4.1.12**로 올렸다(2026-12-22, `npm audit` 개발·운영 모두 0건).
+  vite 7·8, vitest 5는 나온 지 얼마 안 되어 보류. **이 PC의 npm 10.9.2는 vitest 4의 선택적 피어를 계산하다 `edgesOut` 오류로 실패**하므로,
+  잠금 파일을 새로 계산해야 할 때는 `npx -y npm@11.12.1 install`을 쓴다(만들어진 잠금 파일은 npm 10의 `npm install`/`npm ci`로 정상 설치됨).
 
 ### 테스트 전략 (서버)
 - `vitest.config.ts`는 `fileParallelism: false`로 설정되어 있다.
