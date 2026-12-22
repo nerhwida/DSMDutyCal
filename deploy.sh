@@ -47,30 +47,61 @@ TIMESTAMP=$(date '+%Y%m%d_%H%M%S')
 
 mkdir -p "$BACKUP_DIR"
 
-if sudo docker compose ps --status running | grep -q dutycal; then
+SNAPSHOT="/data/deploy-${TIMESTAMP}.db"
+BACKUP_FILE="$BACKUP_DIR/dutycal-${TIMESTAMP}.db"
 
-    if sudo docker compose exec -T dutycal \
-        test -f /data/dutycal.db; then
+if [[ "${SKIP_BACKUP:-}" == "1" ]]; then
 
-        sudo docker compose exec -T dutycal \
-            cp /data/dutycal.db "/data/deploy-${TIMESTAMP}.db"
+    echo "WARNING: SKIP_BACKUP=1 이므로 백업하지 않고 진행합니다."
 
-        sudo docker compose cp \
-            "dutycal:/data/deploy-${TIMESTAMP}.db" \
-            "$BACKUP_DIR/dutycal-${TIMESTAMP}.db"
+elif [[ -z "$(sudo docker compose ps --status running -q dutycal)" ]]; then
 
-        sudo docker compose exec -T dutycal \
-            rm -f "/data/deploy-${TIMESTAMP}.db"
-
-        echo "백업 완료:"
-        echo "$BACKUP_DIR/dutycal-${TIMESTAMP}.db"
-
-    else
-        echo "WARNING: dutycal.db가 없습니다."
-    fi
+    echo "ERROR: DutyCal 컨테이너가 실행 중이 아니라 백업할 수 없습니다. 배포를 중단합니다."
+    echo "최초 설치이거나 백업 없이 진행하려면: SKIP_BACKUP=1 ./deploy.sh"
+    exit 1
 
 else
-    echo "WARNING: DutyCal 컨테이너가 실행 중이 아닙니다."
+
+    # WAL 모드라 DB 파일만 복사하면 최근 내용이 빠질 수 있다. 앱의 백업 기능과 같은 방법(VACUUM INTO)으로
+    # 스냅샷을 만들고, 로그인 세션을 지운 뒤 파일이 온전한지 확인한다. 실패하면 배포를 중단한다.
+    if ! sudo docker compose exec -T -w /app -e SNAPSHOT="$SNAPSHOT" dutycal node - <<'NODE'
+const { existsSync, rmSync } = require('node:fs');
+const { PrismaClient } = require('@prisma/client');
+const file = process.env.SNAPSHOT;
+(async () => {
+  if (!existsSync('/data/dutycal.db')) throw new Error('/data/dutycal.db가 없습니다.');
+  const db = new PrismaClient();
+  await db.$executeRawUnsafe(`VACUUM INTO '${file}'`);
+  await db.$disconnect();
+  const snapshot = new PrismaClient({ datasourceUrl: `file:${file}` });
+  await snapshot.$executeRawUnsafe('DELETE FROM Session');
+  await snapshot.$executeRawUnsafe('VACUUM');
+  const [check] = await snapshot.$queryRawUnsafe('PRAGMA integrity_check');
+  await snapshot.$disconnect();
+  if (check.integrity_check !== 'ok') throw new Error('백업 파일 검사 실패');
+})().catch((err) => {
+  console.error(err.message);
+  rmSync(file, { force: true });
+  process.exit(1);
+});
+NODE
+    then
+        echo "ERROR: DB 백업에 실패했습니다. 배포를 중단합니다."
+        exit 1
+    fi
+
+    COPIED=true
+    sudo docker compose cp "dutycal:$SNAPSHOT" "$BACKUP_FILE" || COPIED=false
+    sudo docker compose exec -T dutycal rm -f "$SNAPSHOT"
+
+    if [[ "$COPIED" != "true" || ! -s "$BACKUP_FILE" ]]; then
+        echo "ERROR: 백업 파일을 서버로 꺼내지 못했습니다. 배포를 중단합니다."
+        exit 1
+    fi
+
+    echo "백업 완료:"
+    echo "$BACKUP_FILE"
+
 fi
 
 # --------------------------------------------------
