@@ -3,32 +3,53 @@ import { useAuth } from '../auth/AuthContext';
 import { SCHOOL_EMAIL_DOMAIN } from '../components/GoogleLinkDialog';
 import { GOOGLE_LOGIN_URL, googleLoginError } from '../lib/googleAuth';
 
-/**
- * Google 계정과 ID·PIN 로그인을 나란히 보여 준다 (전환 기간 병행). Google 계정을 아직 연결하지 않은 교사는
- * ID·PIN으로 로그인해 개인정보 수집에 동의하고 계정을 연결한 뒤, 다음부터 Google 계정으로 로그인할 수 있다.
- */
-export function LoginPage() {
+/** PIN 로그인 화면 주소. 메인 로그인 화면은 Google 계정만 보여 주고, PIN은 필요할 때만 이 주소로 들어온다. */
+export const PIN_LOGIN_PATH = '/pin';
+
+function LoginCard({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-100 px-4 py-8">
-      <div className="w-full max-w-[840px] rounded-lg bg-white p-8 shadow-md">
+      <div className="w-full max-w-sm rounded-lg bg-white p-8 shadow-md">
         <h1 className="mb-1 text-xl font-bold text-slate-800">DutyCal 로그인</h1>
         <p className="mb-6 text-sm text-slate-500">자율학습 감독 관리 시스템</p>
-
-        <div className="grid gap-8 md:grid-cols-2 md:gap-0">
-          <section className="md:pr-8">
-            <h2 className="mb-3 text-sm font-semibold text-slate-800">Google 계정 로그인</h2>
-            <GoogleLoginButton />
-          </section>
-          <section className="border-t border-slate-200 pt-6 md:border-l md:border-t-0 md:pl-8 md:pt-0">
-            <h2 className="mb-3 text-sm font-semibold text-slate-800">ID · PIN 로그인</h2>
-            <PinLoginForm />
-            <p className="mt-3 text-xs text-slate-500">
-              Google 계정을 아직 연결하지 않았다면 ID·PIN으로 로그인한 뒤 개인정보 수집에 동의하고 Google 계정을 연결해야 서비스를 이용할 수 있습니다.
-            </p>
-          </section>
-        </div>
+        {children}
       </div>
     </div>
+  );
+}
+
+/** 메인 로그인 화면: 학교 Google 계정 로그인. */
+export function LoginPage() {
+  return (
+    <LoginCard>
+      <GoogleLoginButton />
+      <p className="mt-6 border-t border-slate-200 pt-4 text-xs text-slate-500">
+        Google 계정을 아직 연결하지 않았다면{' '}
+        <a href={PIN_LOGIN_PATH} className="text-slate-700 underline">
+          ID·PIN으로 로그인
+        </a>
+        한 뒤 개인정보 수집에 동의하고 Google 계정을 연결해 주세요.
+      </p>
+    </LoginCard>
+  );
+}
+
+/**
+ * ID·PIN 로그인 화면 (/pin). Google 계정을 아직 연결하지 않은 교사가 처음 들어와 동의·연결할 때 쓴다.
+ * 연결한 교사는 서버가 PIN 로그인을 막는다 (비상시 PIN_LOGIN_FOR_LINKED=true).
+ */
+export function PinLoginPage() {
+  return (
+    <LoginCard>
+      <h2 className="mb-3 text-sm font-semibold text-slate-800">ID · PIN 로그인</h2>
+      <PinLoginForm />
+      <p className="mt-6 border-t border-slate-200 pt-4 text-xs text-slate-500">
+        Google 계정을 연결한 교사는 PIN으로 로그인할 수 없습니다.{' '}
+        <a href="/" className="text-slate-700 underline">
+          Google 계정으로 로그인
+        </a>
+      </p>
+    </LoginCard>
   );
 }
 
@@ -71,6 +92,8 @@ function PinLoginForm() {
     setSubmitting(true);
     try {
       await login(name.trim(), pin);
+      // 로그인 뒤에는 /pin 주소를 남기지 않는다 (로그아웃하면 메인 로그인 화면으로)
+      window.history.replaceState(null, '', '/');
     } catch (err) {
       setError(err instanceof Error ? err.message : '로그인에 실패했습니다.');
     } finally {

@@ -232,3 +232,42 @@ describe('동의 필수 (EMAIL_CONSENT_REQUIRED)', () => {
     expect((await admin.agent.get('/api/api-clients')).status).toBe(403);
   });
 });
+
+describe('Google 계정을 연결한 교사의 PIN 로그인', () => {
+  async function linkedTeacher(prefix: string) {
+    const t = await newTeacher(prefix);
+    await link(t.agent, uniqueEmail('pinblock'));
+    const { name } = await prisma.teacher.findUniqueOrThrow({ where: { id: t.id } });
+    return { ...t, name };
+  }
+
+  it('PIN이 맞아도 막고 Google 로그인을 안내한다 (틀린 PIN은 평소대로 실패)', async () => {
+    const t = await linkedTeacher('핀차단');
+    const res = await request(app).post('/api/auth/login').send({ name: t.name, pin: '1234' });
+    expect(res.status).toBe(403);
+    expect(res.body.requiresGoogle).toBe(true);
+    expect((await request(app).post('/api/auth/login').send({ name: t.name, pin: '9999' })).status).toBe(401);
+  });
+
+  it('비상 스위치 PIN_LOGIN_FOR_LINKED=true면 PIN 로그인을 허용한다', async () => {
+    const t = await linkedTeacher('핀비상');
+    process.env.PIN_LOGIN_FOR_LINKED = 'true';
+    try {
+      expect((await request(app).post('/api/auth/login').send({ name: t.name, pin: '1234' })).status).toBe(200);
+    } finally {
+      delete process.env.PIN_LOGIN_FOR_LINKED;
+    }
+  });
+
+  it('관리자가 연결을 해제하면 다시 PIN으로 로그인할 수 있다 (관리자 전용)', async () => {
+    const t = await linkedTeacher('연결해제');
+    const other = await newTeacher('해제시도');
+    expect((await other.agent.delete(`/api/teachers/${t.id}/email`)).status).toBe(403);
+
+    const admin = await newTeacher('해제관리자', { isAdmin: true });
+    expect((await admin.agent.delete(`/api/teachers/${t.id}/email`)).status).toBe(200);
+    expect((await prisma.teacher.findUniqueOrThrow({ where: { id: t.id } })).email).toBeNull();
+    expect(await prisma.auditLog.count({ where: { actorId: admin.id, action: 'WITHDRAW_EMAIL' } })).toBe(1);
+    expect((await request(app).post('/api/auth/login').send({ name: t.name, pin: '1234' })).status).toBe(200);
+  });
+});

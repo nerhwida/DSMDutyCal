@@ -1,5 +1,5 @@
 import { AuthProvider, useAuth } from './auth/AuthContext';
-import { LoginPage } from './pages/Login';
+import { LoginPage, PIN_LOGIN_PATH, PinLoginPage } from './pages/Login';
 import { ChangePinPage } from './pages/ChangePin';
 import { HomePage } from './pages/Home';
 import { GoogleLinkDialog } from './components/GoogleLinkDialog';
@@ -11,7 +11,7 @@ function AppRoutes() {
     return <div className="flex min-h-screen items-center justify-center text-slate-400">로딩 중...</div>;
   }
   if (!user) {
-    return <LoginPage />;
+    return window.location.pathname === PIN_LOGIN_PATH ? <PinLoginPage /> : <LoginPage />;
   }
   if (user.mustChangePin) {
     return <ChangePinPage onDone={refresh} />;

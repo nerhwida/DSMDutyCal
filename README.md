@@ -116,6 +116,7 @@ Copy-Item .env.example server\.env
 | `COOKIE_SECURE` | HTTPS로 서비스하면 `true` | `false` |
 | `TRUST_PROXY` | 리버스 프록시(nginx 등) 뒤라면 `1` | (없음) |
 | `AUTO_BACKUP_KEEP` | 월초 자동 백업 보관 개수 | `24` |
+| `PIN_LOGIN_FOR_LINKED` | Google 계정을 연결한 교사의 PIN 로그인 허용 (비상시에만 `true`) | `false` |
 | `ACCESS_LOG_KEEP_DAYS` | 접속기록 보관 일수 (365보다 짧게는 줄일 수 없음) | `730` |
 
 `SESSION_SECRET`용 임의 문자열은 다음 명령으로 만들 수 있습니다.

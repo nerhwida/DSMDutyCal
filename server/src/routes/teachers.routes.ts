@@ -205,6 +205,23 @@ teachersRouter.post('/:id/reset-pin', requireAdmin, async (req, res) => {
   res.set('Cache-Control', 'no-store').json({ ok: true, newPin });
 });
 
+/**
+ * DELETE /api/teachers/:id/email — 교사의 Google 계정 연결 해제 (ADMIN). 잘못 연결했거나 계정에 문제가 있을 때,
+ * 그 교사는 다시 PIN으로 로그인해 동의·연결을 새로 한다. 본인 철회(DELETE /api/me/email)와 같은 감사 로그를 남긴다.
+ */
+teachersRouter.delete(
+  '/:id/email',
+  requireAdmin,
+  handle(async (req, res) => {
+    const id = Number(req.params.id);
+    const teacher = await prisma.teacher.findUnique({ where: { id } });
+    if (!teacher) return res.status(404).json({ error: '해당 교사를 찾을 수 없습니다.' });
+    await prisma.teacher.update({ where: { id }, data: { email: null, emailConsentAt: null } });
+    await recordAudit(req.user!.id, 'WITHDRAW_EMAIL', { teacherId: id, email: teacher.email, byAdmin: true });
+    res.json({ ok: true });
+  }),
+);
+
 const teacherGradeSchema = z.object({
   grade: gradeSchema,
   canWeekday: z.boolean(),

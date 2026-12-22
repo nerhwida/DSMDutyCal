@@ -6,7 +6,7 @@ const MESSAGES: Record<string, string> = {
   EXPIRED: '로그인 요청이 만료되었습니다. 다시 시도해주세요.',
   FAILED: 'Google 로그인에 실패했습니다. 잠시 후 다시 시도해주세요.',
   NOT_SCHOOL_ACCOUNT: '학교 Google 계정(@dsm.hs.kr)만 사용할 수 있습니다.',
-  NOT_REGISTERED: '연결되지 않은 Google 계정입니다. 처음에는 ID·PIN으로 로그인한 뒤 Google 계정을 연결해주세요.',
+  NOT_REGISTERED: '연결되지 않은 Google 계정입니다. 처음에는 아래 ID·PIN 로그인으로 들어와 Google 계정을 연결해주세요.',
   INACTIVE: '비활성화된 계정입니다. 관리자에게 문의하세요.',
   EMAIL_TAKEN: '이미 다른 교사에게 연결된 Google 계정입니다.',
 };

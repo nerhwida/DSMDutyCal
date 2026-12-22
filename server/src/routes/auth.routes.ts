@@ -19,6 +19,9 @@ import {
 
 export const authRouter = Router();
 
+/** Google 장애 등 비상시 .env의 PIN_LOGIN_FOR_LINKED=true로 연결한 교사의 PIN 로그인을 다시 허용한다. */
+const pinLoginForLinkedAllowed = () => process.env.PIN_LOGIN_FOR_LINKED === 'true';
+
 const loginSchema = z.object({
   name: z.string().trim().min(1),
   pin: z.string().min(4).max(6),
@@ -44,6 +47,18 @@ authRouter.post('/login', async (req, res) => {
       return res.status(403).json({ error: '비활성화된 계정입니다. 관리자에게 문의하세요.' });
     }
     return res.status(401).json({ error: 'ID 또는 PASSWD가 올바르지 않습니다.' });
+  }
+
+  // Google 계정을 연결한 교사는 PIN으로 로그인할 수 없다 (PIN이 새어도 들어올 수 없게). PIN이 맞았을 때만 알려 준다.
+  if (!pinLoginForLinkedAllowed()) {
+    const teacher = await prisma.teacher.findUnique({ where: { id: result.teacherId }, select: { email: true } });
+    if (teacher?.email) {
+      await recordLoginFailure(req, { method: 'PIN', name: parsed.data.name, reason: 'GOOGLE_LINKED' });
+      return res.status(403).json({
+        error: 'Google 계정이 연결된 계정입니다. 로그인 화면에서 Google 계정으로 로그인해 주세요.',
+        requiresGoogle: true,
+      });
+    }
   }
 
   req.session.regenerate((err) => {

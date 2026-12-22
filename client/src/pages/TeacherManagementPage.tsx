@@ -338,7 +338,7 @@ export function TeacherManagementPage() {
         )}
       </div>
 
-      {user.isAdmin && <GoogleAccountsPanel teachers={teachers} />}
+      {user.isAdmin && <GoogleAccountsPanel teachers={teachers} onChanged={load} onError={setError} />}
 
       {user.isAdmin && <ResetAllPinsPanel onDone={load} onError={setError} />}
 
@@ -591,8 +591,28 @@ function StatsExclusionPanel({
 
 /** 관리자를 뺀 교사 전원의 PIN 일괄 초기화 (서비스 안내용). 관리자 본인 PIN으로 다시 확인한다. */
 /** 관리자 전용: 교사별 Google 계정 연결(개인정보 수집·이용 동의) 현황. 이메일은 관리자·본인에게만 내려온다. */
-function GoogleAccountsPanel({ teachers }: { teachers: Teacher[] }) {
+function GoogleAccountsPanel({
+  teachers,
+  onChanged,
+  onError,
+}: {
+  teachers: Teacher[];
+  onChanged: () => void;
+  onError: (message: string | null) => void;
+}) {
   const [onlyUnlinked, setOnlyUnlinked] = useState(false);
+
+  /** 잘못 연결했거나 계정에 문제가 있을 때: 해제하면 그 교사는 다시 PIN으로 들어와 연결을 새로 한다. */
+  async function unlink(t: Teacher) {
+    if (!window.confirm(`${t.name} 선생님의 Google 계정(${t.email}) 연결을 해제할까요? 동의 기록도 지워지고, 다시 PIN으로 로그인해 연결해야 합니다.`)) return;
+    onError(null);
+    try {
+      await api.delete(`/api/teachers/${t.id}/email`);
+      onChanged();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '연결 해제에 실패했습니다.');
+    }
+  }
   const active = teachers.filter((t) => t.active);
   const linked = active.filter((t) => t.hasEmail).length;
   const rows = [...teachers]
@@ -618,6 +638,7 @@ function GoogleAccountsPanel({ teachers }: { teachers: Teacher[] }) {
               <th className="px-3 py-1.5 text-left">교사</th>
               <th className="px-3 py-1.5 text-left">Google 계정</th>
               <th className="px-3 py-1.5 text-left">동의 일시</th>
+              <th className="px-3 py-1.5" />
             </tr>
           </thead>
           <tbody>
@@ -629,11 +650,18 @@ function GoogleAccountsPanel({ teachers }: { teachers: Teacher[] }) {
                 </td>
                 <td className="px-3 py-1.5">{t.email ?? <span className="text-slate-400">미연결</span>}</td>
                 <td className="px-3 py-1.5 text-slate-600">{t.emailConsentAt ? formatDateTime(t.emailConsentAt) : '—'}</td>
+                <td className="px-3 py-1.5 text-right">
+                  {t.hasEmail && (
+                    <button onClick={() => unlink(t)} className="text-xs text-red-600 underline">
+                      연결 해제
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={3} className="px-3 py-3 text-center text-xs text-slate-400">
+                <td colSpan={4} className="px-3 py-3 text-center text-xs text-slate-400">
                   미연결 교사가 없습니다.
                 </td>
               </tr>
